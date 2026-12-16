@@ -1,5 +1,6 @@
 import cron from "node-cron";
 import { PulseService } from "../services/pulse.service";
+import { backfillMarket } from "../services/market-backfill.service";
 
 const pulseService = new PulseService();
 
@@ -12,6 +13,13 @@ export const setupCronJobs = () => {
       await pulseService.runDailyCheck();
     } catch (error) {
       console.error("Scheduled Pulse-Check failed:", error);
+    }
+
+    // Repair any market data gaps left by this or earlier runs (no API calls if none).
+    try {
+      await backfillMarket();
+    } catch (error) {
+      console.error("Scheduled market backfill failed:", error);
     }
   });
 

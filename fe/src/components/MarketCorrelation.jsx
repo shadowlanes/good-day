@@ -20,6 +20,9 @@ const ASSETS = [
   { key: "bitcoin", label: "BTC", stroke: "rgba(244,114,182,0.85)", swatch: "bg-pink-400/80" },
 ];
 
+// Below this many shared days a correlation is noise, so show a dash instead
+const MIN_CORRELATION_DAYS = 5;
+
 // Pearson correlation coefficient
 function pearson(a, b) {
   const n = a.length;
@@ -130,6 +133,7 @@ const MarketCorrelation = ({ history }) => {
   // Per-asset correlation vs pulse score (using only days with both values)
   const correlations = visibleAssets.map((a) => {
     const pairs = chartData.filter((d) => d[`${a.key}Norm`] != null);
+    if (pairs.length < MIN_CORRELATION_DAYS) return { ...a, corr: null };
     const corr = pearson(pairs.map((d) => d.score), pairs.map((d) => d[`${a.key}Norm`]));
     return { ...a, corr };
   });
@@ -197,7 +201,7 @@ const MarketCorrelation = ({ history }) => {
               <div key={key} className="flex items-center gap-1.5">
                 <span className="text-[9px] font-mono text-white/40">{label}</span>
                 <span className={`text-[10px] font-mono font-bold tracking-widest ${color}`}>
-                  {tag} {Math.abs(corr).toFixed(2)}
+                  {corr == null ? "—" : `${tag} ${Math.abs(corr).toFixed(2)}`}
                 </span>
               </div>
             );
@@ -248,7 +252,7 @@ const MarketCorrelation = ({ history }) => {
                 strokeWidth={1.5}
                 dot={false}
                 activeDot={{ r: 3, fill: a.stroke, stroke: "#000", strokeWidth: 2 }}
-                connectNulls={false}
+                connectNulls
               />
             ))}
           </ComposedChart>

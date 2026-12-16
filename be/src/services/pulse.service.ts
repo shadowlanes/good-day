@@ -7,6 +7,22 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const GNEWS_API_KEY = process.env.GNEWS_API_KEY;
 const ALPHA_VANTAGE_API_KEY = process.env.ALPHA_VANTAGE_API_KEY;
 
+// Alpha Vantage's free tier allows 1 request per second. All calls go through this
+// module-level queue so parallel callers (cron, routes, backfill) share one limit.
+const ALPHA_VANTAGE_SPACING_MS = 1500;
+const ALPHA_VANTAGE_MAX_ATTEMPTS = 3;
+const ALPHA_VANTAGE_RETRY_DELAY_MS = 5000;
+let alphaVantageQueue: Promise<unknown> = Promise.resolve();
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+function queueAlphaVantageRequest<T>(request: () => Promise<T>): Promise<T> {
+  const result = alphaVantageQueue.then(request);
+  const spacer = () => sleep(ALPHA_VANTAGE_SPACING_MS);
+  alphaVantageQueue = result.then(spacer, spacer);
+  return result;
+}
+
 export class PulseService {
   constructor() {}
 
@@ -80,44 +96,39 @@ export class PulseService {
       return null;
     }
 
-    try {
-      const isCrypto = symbol === "BTC";
-      const response = await axios.get("https://www.alphavantage.co/query", {
-        params: isCrypto
-          ? {
-              function: "DIGITAL_CURRENCY_DAILY",
-              symbol: "BTC",
-              market: "USD",
-              apikey: ALPHA_VANTAGE_API_KEY,
-            }
-          : {
-              function: "TIME_SERIES_DAILY",
-              symbol,
-              apikey: ALPHA_VANTAGE_API_KEY,
-              outputsize: "compact",
-            },
-      });
+    const isCrypto = symbol === "BTC";
+    const params = isCrypto
+      ? { function: "DIGITAL_CURRENCY_DAILY", symbol, market: "USD", apikey: ALPHA_VANTAGE_API_KEY }
+      : { function: "TIME_SERIES_DAILY", symbol, apikey: ALPHA_VANTAGE_API_KEY, outputsize: "compact" };
+    const seriesKey = isCrypto ? "Time Series (Digital Currency Daily)" : "Time Series (Daily)";
 
-      const seriesKey = isCrypto ? "Time Series (Digital Currency Daily)" : "Time Series (Daily)";
-      const timeSeries = response.data[seriesKey];
-      if (!timeSeries) {
+    for (let attempt = 1; attempt <= ALPHA_VANTAGE_MAX_ATTEMPTS; attempt++) {
+      try {
+        const response = await queueAlphaVantageRequest(() =>
+          axios.get("https://www.alphavantage.co/query", { params, timeout: 30000 })
+        );
+        const timeSeries = response.data?.[seriesKey];
+        if (timeSeries) {
+          const out: Record<string, { close: number }> = {};
+          for (const [d, v] of Object.entries<any>(timeSeries)) {
+            const closeRaw = isCrypto ? (v["4a. close (USD)"] ?? v["4. close"]) : v["4. close"];
+            const close = parseFloat(closeRaw);
+            if (!isNaN(close)) out[d] = { close };
+          }
+          return out;
+        }
+
         const apiMsg = response.data?.Note || response.data?.Information || JSON.stringify(response.data).slice(0, 200);
         const isThrottled = /rate limit|standard api|premium|thank you for using/i.test(apiMsg);
-        console.error(`Alpha Vantage returned no time series for ${symbol}${isThrottled ? " (rate-limited)" : ""}: ${apiMsg}`);
-        return null;
+        console.error(`Alpha Vantage returned no time series for ${symbol}${isThrottled ? " (rate-limited)" : ""}, attempt ${attempt}/${ALPHA_VANTAGE_MAX_ATTEMPTS}: ${apiMsg}`);
+        if (!isThrottled) return null;
+      } catch (error) {
+        // Log only the message: the full axios error includes the API key.
+        console.error(`Error fetching ${symbol} data, attempt ${attempt}/${ALPHA_VANTAGE_MAX_ATTEMPTS}:`, error instanceof Error ? error.message : "unknown error");
       }
-
-      const out: Record<string, { close: number }> = {};
-      for (const [d, v] of Object.entries<any>(timeSeries)) {
-        const closeRaw = isCrypto ? (v["4a. close (USD)"] ?? v["4. close"]) : v["4. close"];
-        const close = parseFloat(closeRaw);
-        if (!isNaN(close)) out[d] = { close };
-      }
-      return out;
-    } catch (error) {
-      console.error(`Error fetching ${symbol} data:`, error);
-      return null;
+      if (attempt < ALPHA_VANTAGE_MAX_ATTEMPTS) await sleep(ALPHA_VANTAGE_RETRY_DELAY_MS * attempt);
     }
+    return null;
   }
 
   private pickClose(series: Record<string, { close: number }> | null, date: Date): number | null {
