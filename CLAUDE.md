@@ -25,6 +25,10 @@ A full-stack application that analyzes global news headlines daily using AI to g
 - Node-cron for scheduled tasks
 - Swagger/OpenAPI documentation
 
+**Go backend (`/be-go`)**
+- Like-for-like port of `/be`, on trial to compare memory use; see `be-go/README.md`
+- Until one is deleted, make API changes in both and avoid schema changes
+
 ### Database Schema
 
 ```prisma

@@ -1,0 +1,249 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Pulse API",
+    "version": "1.0.0",
+    "description": "API documentation for the Pulse Digital Health Dashboard"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:{{PORT}}"
+    }
+  ],
+  "paths": {
+    "/api/pulse/history": {
+      "get": {
+        "summary": "Get pulse history for a date range",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Start date (YYYY-MM-DD)"
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "End date (YYYY-MM-DD)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A list of pulse statuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PulseStatus"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pulse/metrics": {
+      "get": {
+        "summary": "Get weekly and monthly health metrics",
+        "responses": {
+          "200": {
+            "description": "Pulse metrics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "last7": {
+                      "type": "object",
+                      "properties": {
+                        "steady": {
+                          "type": "integer"
+                        },
+                        "distressed": {
+                          "type": "integer"
+                        },
+                        "percentage": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "last30": {
+                      "type": "object",
+                      "properties": {
+                        "steady": {
+                          "type": "integer"
+                        },
+                        "distressed": {
+                          "type": "integer"
+                        },
+                        "percentage": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pulse/last-7-days": {
+      "get": {
+        "summary": "Get complete pulse data for the last 7 days",
+        "responses": {
+          "200": {
+            "description": "Array of pulse data with all fields (id, date, status, score, headlines, rationale, sp500, timestamps)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "date": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "Good",
+                          "Bad"
+                        ]
+                      },
+                      "score": {
+                        "type": "number"
+                      },
+                      "headlines": {
+                        "type": "array"
+                      },
+                      "rationale": {
+                        "type": "string"
+                      },
+                      "sp500": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "gold": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "qqq": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "bitcoin": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pulse/details/{date}": {
+      "get": {
+        "summary": "Get full pulse details for a specific date",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Date (YYYY-MM-DD)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pulse data including headlines and rationale"
+          },
+          "404": {
+            "description": "Pulse not found"
+          }
+        }
+      }
+    },
+    "/api/pulse/trigger-check": {
+      "post": {
+        "summary": "Manually trigger a pulse check (localhost only)",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "date": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Optional date to check (defaults to today)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pulse check result"
+          },
+          "403": {
+            "description": "Forbidden - Only accessible from localhost"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "PulseStatus": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Good",
+              "Bad"
+            ]
+          },
+          "score": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  },
+  "tags": []
+}
