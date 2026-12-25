@@ -4,7 +4,13 @@ import PulseMetrics from "./components/PulseMetrics";
 import PulseDetail from "./components/PulseDetail";
 import MarketCorrelation from "./components/MarketCorrelation";
 
-const RANGE_OPTIONS = [7, 30, 90];
+const RANGE_OPTIONS = [
+  { days: 7, label: "7D", period: "7 days" },
+  { days: 30, label: "30D", period: "30 days" },
+  { days: 90, label: "90D", period: "90 days" },
+  { days: 180, label: "6M", period: "6 months" },
+  { days: 365, label: "1Y", period: "year" },
+];
 
 const Shell = ({ actions, children }) => (
   <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
@@ -93,19 +99,22 @@ function App() {
     );
   }
 
+  const { period } = RANGE_OPTIONS.find((option) => option.days === rangeDays);
+
   const rangePicker = (
     <div role="group" aria-label="Date range" className="flex">
-      {RANGE_OPTIONS.map((days) => (
+      {RANGE_OPTIONS.map(({ days, label, period }) => (
         <button
           key={days}
           type="button"
+          aria-label={`Last ${period}`}
           aria-pressed={rangeDays === days}
           onClick={() => setRangeDays(days)}
-          className={`size-11 text-[13px] font-bold ${
+          className={`h-11 w-10 text-[13px] font-bold sm:w-11 ${
             rangeDays === days ? "bg-accent text-background" : "hover:bg-card"
           }`}
         >
-          {days}D
+          {label}
         </button>
       ))}
     </div>
@@ -116,7 +125,7 @@ function App() {
       <Shell actions={rangePicker}>
         <Message title="No scores yet">
           <p className="mt-3 text-muted-foreground">
-            Nothing was recorded in the last {rangeDays} days. Try a longer range, or check back after the next daily
+            Nothing was recorded in the last {period}. Try a longer range, or check back after the next daily
             reading at 23:50 UTC.
           </p>
         </Message>
@@ -131,7 +140,7 @@ function App() {
   return (
     <Shell actions={rangePicker}>
       <main aria-busy={refreshing} className={refreshing ? "opacity-60 transition-opacity" : "transition-opacity"}>
-        <PulseMetrics score={average} days={rangeDays} scoredDays={history.length} latest={latest} />
+        <PulseMetrics score={average} period={period} scoredDays={history.length} latest={latest} />
         <MarketCorrelation history={history} onSelect={setSelectedDate} />
 
         <div className="grid gap-8 border-t border-foreground pt-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-10 lg:pt-8">

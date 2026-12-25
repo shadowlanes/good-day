@@ -9,10 +9,10 @@ function compare(latest, average) {
   return "level";
 }
 
-const PulseMetrics = ({ score, days, scoredDays, latest }) => (
+const PulseMetrics = ({ score, period, scoredDays, latest }) => (
   <section className="grid gap-y-7 border-b border-foreground pt-7 pb-8 lg:grid-cols-[1fr_auto] lg:gap-x-9 lg:gap-y-2 lg:pt-11 lg:pb-9">
     <div className="lg:self-end">
-      <p className="text-sm font-bold text-accent">Humanity, last {days} days</p>
+      <p className="text-sm font-bold text-accent">Humanity, last {period}</p>
       <h1 className="mt-1 text-[40px] leading-[1.05] font-bold tracking-[-0.045em] lg:text-[44px]">
         {getVibeLabel(score)}
       </h1>

@@ -72,7 +72,7 @@ model Pulse {
 ### API Endpoints
 
 **Public Endpoints:**
-- `GET /api/pulse/last-7-days` - Complete data for last 7 days (used by frontend)
+- `GET /api/pulse/last-7-days?days=N` - Complete data for the last 7, 30, 90, 180 or 365 days, default 30 (used by frontend)
 - `GET /api/pulse/history?start=YYYY-MM-DD&end=YYYY-MM-DD` - Date-filtered history (basic fields only)
 - `GET /api/pulse/details/:date` - Full details for specific date
 - `GET /api/pulse/metrics` - Weekly/monthly statistics
@@ -203,7 +203,7 @@ docker run -d \
 
 1. **App.jsx** fetches from `/api/pulse/last-7-days` on mount
 2. Stores data in `history` state
-3. **PulseCalendar** lists every calendar day in the chosen range (7, 30 or 90), even without data
+3. **PulseCalendar** lists every calendar day in the chosen range (7, 30, 90, 180 or 365 days), even without data
 4. User picks a day in the calendar or taps a chart bar → updates `selectedDate`
 5. **App.jsx** finds the matching day in `history`, falling back to the latest
 6. **PulseDetail** shows its score, status (Stable/Unstable), rationale with linked headline numbers, and 20 headlines
