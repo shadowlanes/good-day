@@ -5,6 +5,10 @@ Go API, daily pulse check and market backfill, on PostgreSQL.
 ```bash
 go run .        # reads .env; the variables are listed in ../CLAUDE.md
 go test ./...   # set TEST_DATABASE_URL to a disposable database to include the end-to-end test
+
+go run . preview         # rate the last 30 days into preview.json, without a database
+go run . rescore         # rate stored days that have no rating yet; the site does not change
+go run . rescore -apply  # switch every day to its new score
 ```
 
 ## Notes

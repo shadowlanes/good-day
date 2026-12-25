@@ -35,29 +35,30 @@ Defined in `be-go/schema.sql`, table `pulse`:
 | `date` | timestamp | Unique |
 | `status` | text | "Good" or "Bad" |
 | `score` | double | 0.0 - 10.0, default 5.0 |
-| `headlines` | jsonb | Array of 20 news headlines |
+| `headlines` | jsonb | Up to 10 world news stories, each with its `impact` and `reach` rating |
 | `rationale` | text | |
 | `sp500`, `gold`, `qqq`, `bitcoin` | double | Market closes, nullable |
+| `staged` | jsonb | New rating waiting for `rescore -apply` |
+| `previous` | jsonb | Status, score, headlines and rationale from before a rescore |
 | `createdAt`, `updatedAt` | timestamp | |
 
-**Score Scale:**
-- 0-1.9: Chaos/Catastrophe
-- 2-3.9: Major setbacks
-- 4-5.9: Mixed/Neutral
-- 6-7.9: Steady progress
-- 8-10.0: Peak humanity
+`news_item` holds feed items collected during the day (kept for a week). `baseline` has one row: the mean and
+standard deviation of the raw ratings, used to turn a rating into a score.
+
+**Score scale:** 5 is a normal day for the world, and 2 points are one standard deviation. Below 5 is "Bad", otherwise "Good".
 
 ## How It Works
 
 ### Daily Workflow (Automated)
 
 1. **Cron Job** runs at 23:50 UTC daily (`be-go/main.go`)
-2. **News Extraction** (`extractNews`)
-   - Today: NewsAPI top headlines (20 articles)
-   - Historical: GNews API with date range query
-3. **AI Analysis** (`analyze`)
-   - Google Gemini Flash analyzes headlines
-   - Returns: status ("Good"/"Bad"), score (0-10), rationale
+2. **Candidates** (`candidates`, `be-go/news.go`)
+   - Today: Wikipedia's Current Events page so far, filled up to 20 with the world feed (RSS) stories that most outlets carry.
+     Feeds are also collected at 05:50, 11:50 and 17:50 UTC, because some only go back a few hours
+   - Past days: Wikipedia's Current Events page
+3. **AI Analysis** (`rateDay`, one Gemini request)
+   - Gemini Flash-Lite picks the 10 most important stories, rates each for impact (-5 to 5) and reach (1 to 5), and writes the rationale
+   - Go code calculates the score: the average impact weighted by reach, compared with the baseline
 4. **Database Save** (`be-go/store.go`)
    - Upserts to PostgreSQL
 5. **Frontend Display**
@@ -90,7 +91,9 @@ pulse/
 ├── be-go/                       # Backend
 │   ├── main.go                # Startup, cron job, shutdown
 │   ├── api.go                 # API endpoints
-│   ├── pulse.go               # News extraction, AI analysis, daily check
+│   ├── pulse.go               # AI analysis, scoring, daily check
+│   ├── news.go                # World feeds, Wikipedia events, shortlist
+│   ├── rescore.go             # preview and rescore commands
 │   ├── market.go              # Market prices and backfill
 │   ├── store.go               # Database access
 │   ├── schema.sql             # Database schema, applied at startup
@@ -124,9 +127,7 @@ pulse/
 DATABASE_URL="postgresql://user:password@host:port/db?schema=public"
 PORT=3001
 FRONTEND_URL="http://localhost:8100"
-NEWS_API_KEY="your_newsapi_key"
 GEMINI_API_KEY="your_gemini_key"
-GNEWS_API_KEY="your_gnews_key"
 ALPHA_VANTAGE_API_KEY="your_alpha_vantage_key"
 ```
 
@@ -186,7 +187,7 @@ docker run -d \
 3. **PulseCalendar** lists every calendar day in the chosen range (7, 30, 90, 180 or 365 days), even without data
 4. User picks a day in the calendar or taps a chart bar → updates `selectedDate`
 5. **App.jsx** finds the matching day in `history`, falling back to the latest
-6. **PulseDetail** shows its score, status (Stable/Unstable), rationale with linked headline numbers, and 20 headlines
+6. **PulseDetail** shows its score, status (Stable/Unstable), rationale with linked headline numbers, and headlines
 
 ### Frontend Visual Style ("Ember")
 
@@ -202,14 +203,23 @@ docker run -d \
 2. Check if entry exists in database
 3. If exists: return existing data
 4. If not:
-   - Extract 20 headlines from news API
-   - Analyze with Gemini AI
+   - Collect candidate stories
+   - Have Gemini pick and rate them
+   - Calculate the score
    - Save to database
    - Return result
 
-**News Sources:**
-- **Current day**: NewsAPI top headlines (English, general category)
-- **Historical**: GNews search API (query: "world OR news OR humanity OR progress")
+### Rescoring
+
+```bash
+cd be-go
+go run . preview -days 30 -out preview.json  # rate past days into a file, without a database
+go run . rescore                             # rate stored days that have no rating; the site does not change yet
+go run . rescore -apply                      # measure the baseline and switch every day to its new score
+```
+
+In production, run `pulse rescore` in the backend container. It uses one Gemini request per day, saves each day,
+and can be stopped and run again. After changing `system_prompt.txt`, scores no longer match the baseline.
 
 ### CORS Configuration
 
@@ -283,7 +293,7 @@ psql $DATABASE_URL
 ### View Logs
 
 Backend logs include:
-- News extraction count
+- Feed items and candidate counts
 - AI analysis results
 - Database save confirmations
 - Cron job execution times
@@ -323,7 +333,7 @@ safe to repeat (such as `ALTER TABLE "pulse" ADD COLUMN IF NOT EXISTS ...`).
 ### Backend
 - [ ] Set production `DATABASE_URL`
 - [ ] Set correct `FRONTEND_URL` for CORS
-- [ ] Add all API keys (NEWS_API_KEY, GEMINI_API_KEY, GNEWS_API_KEY)
+- [ ] Add the API keys (GEMINI_API_KEY, ALPHA_VANTAGE_API_KEY)
 - [ ] Set `PORT` environment variable
 - [ ] Verify cron job timezone (should be UTC)
 - [ ] Test trigger endpoint is blocked from non-localhost
@@ -344,9 +354,8 @@ safe to repeat (such as `ALTER TABLE "pulse" ADD COLUMN IF NOT EXISTS ...`).
 
 ## API Rate Limits
 
-- **NewsAPI**: 1000 requests/day (free tier)
-- **GNews**: 100 requests/day (free tier)
-- **Google Gemini**: Varies by tier
+- **Google Gemini**: about 500 requests/day and 15/minute for Flash-Lite (free tier, shared by everything that uses the key)
+- **Wikipedia**: no fixed limit, but it answers bursts with 429; ask for up to 50 days in one request
 
 Consider these when running manual checks or backfilling data.
 
