@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -242,9 +242,38 @@ func testMarket(url string) *marketClient {
 
 func captureLog(t *testing.T) *bytes.Buffer {
 	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	slog.SetDefault(newLogger(&buf))
+	t.Cleanup(func() { slog.SetDefault(newLogger(os.Stderr)) })
 	return &buf
+}
+
+func TestLogFailureLevel(t *testing.T) {
+	for want, err := range map[string]error{
+		"ERROR": errors.New("boom"),
+		"WARN":  fmt.Errorf("fetching news: %w", context.Canceled),
+	} {
+		logs := captureLog(t)
+		logFailure("Check failed", err, "date", "2026-01-04")
+		var line map[string]any
+		if json.Unmarshal(logs.Bytes(), &line) != nil || line["level"] != want || line["err"] != err.Error() || line["date"] != "2026-01-04" {
+			t.Errorf("want level %s, got %s", want, logs)
+		}
+	}
+}
+
+func TestInvalidDatesAreBadRequests(t *testing.T) {
+	handler := newHandler(nil, nil, "", "3001")
+	for _, target := range []string{"GET /api/pulse/history?start=nope", "GET /api/pulse/details/nope", "POST /api/pulse/trigger-check"} {
+		method, path, _ := strings.Cut(target, " ")
+		r := httptest.NewRequest(method, path, strings.NewReader(`{"date":"nope"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.RemoteAddr = "127.0.0.1:1234"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest || w.Body.String() != `{"error":"Invalid date"}` {
+			t.Errorf("%s = %d %s", target, w.Code, w.Body)
+		}
+	}
 }
 
 func TestFetchSeriesRetriesOnlyWhenUseful(t *testing.T) {

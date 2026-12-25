@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"log"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"slices"
@@ -62,7 +62,7 @@ func fetchFeeds(ctx context.Context, feeds []feed) []Article {
 				results[i], err = parseFeed(body, f.name)
 			}
 			if err != nil {
-				log.Printf("Feed %s failed: %v", f.name, err)
+				slog.Warn("Feed failed", "feed", f.name, "err", err)
 			}
 		})
 	}

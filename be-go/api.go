@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"log"
+	"log/slog"
 	"math"
 	"math/big"
 	"mime"
@@ -117,7 +117,7 @@ func (a *api) history(w http.ResponseWriter, r *http.Request) {
 		if v := r.URL.Query().Get(name); v != "" {
 			t, err := parseJSDate(v)
 			if err != nil {
-				writeError(w, r, http.StatusInternalServerError, message)
+				writeError(w, r, http.StatusBadRequest, "Invalid date")
 				return
 			}
 			bounds[i] = &t
@@ -201,7 +201,7 @@ func (a *api) details(w http.ResponseWriter, r *http.Request) {
 	const message = "Failed to fetch pulse details"
 	date, err := parseJSDate(r.PathValue("date"))
 	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, message)
+		writeError(w, r, http.StatusBadRequest, "Invalid date")
 		return
 	}
 	pulse, err := a.store.pulseByDate(r.Context(), date)
@@ -234,7 +234,7 @@ func (a *api) triggerCheck(w http.ResponseWriter, r *http.Request) {
 		if v != "" {
 			var err error
 			if date, err = parseJSDate(v); err != nil {
-				writeError(w, r, http.StatusInternalServerError, "Invalid time value")
+				writeError(w, r, http.StatusBadRequest, "Invalid date")
 				return
 			}
 		}
@@ -298,7 +298,7 @@ func parseJSDate(s string) (time.Time, error) {
 }
 
 func fail(w http.ResponseWriter, r *http.Request, message string, err error) {
-	log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+	logFailure("Request failed", err, "method", r.Method, "path", r.URL.Path)
 	writeError(w, r, http.StatusInternalServerError, message)
 }
 
@@ -314,7 +314,7 @@ func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		log.Printf("Encoding response: %v", err)
+		slog.Error("Encoding response failed", "method", r.Method, "path", r.URL.Path, "err", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
