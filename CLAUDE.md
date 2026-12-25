@@ -14,7 +14,7 @@ A full-stack application that analyzes global news headlines daily using AI to g
 **Frontend (`/fe`)**
 - React 19 with Vite
 - Tailwind CSS for styling
-- Framer Motion for animations
+- Recharts for the market chart
 - Radix UI components
 - Fetches data from API endpoints
 
@@ -112,9 +112,10 @@ pulse/
 │   ├── src/
 │   │   ├── App.jsx            # Main app component
 │   │   ├── components/
-│   │   │   ├── PulseCalendar.jsx  # 7-day grid view
-│   │   │   ├── PulseMetrics.jsx   # Score display
-│   │   │   └── Atmosphere.jsx     # Background effects
+│   │   │   ├── PulseCalendar.jsx  # Day picker (list on desktop, week tiles on mobile)
+│   │   │   ├── PulseMetrics.jsx   # Average score display
+│   │   │   ├── PulseDetail.jsx    # Selected day: score, rationale, headlines
+│   │   │   └── MarketCorrelation.jsx # Scores vs market prices
 │   │   └── index.css          # Tailwind + custom styles
 │   ├── public/                # Static assets
 │   ├── package.json
@@ -202,14 +203,17 @@ docker run -d \
 
 1. **App.jsx** fetches from `/api/pulse/last-7-days` on mount
 2. Stores data in `history` state
-3. **PulseCalendar** generates last 7 calendar days (even if no data)
-4. User clicks date → updates `selectedDate`
-5. **App.jsx** finds matching data from `history`
-6. Displays in detail panel with:
-   - Score + status (Steady/Arrythmia)
-   - Rationale quote
-   - 20 clickable headline cards
-   - Archive ID
+3. **PulseCalendar** lists every calendar day in the chosen range (7, 30 or 90), even without data
+4. User picks a day in the calendar or taps a chart bar → updates `selectedDate`
+5. **App.jsx** finds the matching day in `history`, falling back to the latest
+6. **PulseDetail** shows its score, status (Stable/Unstable), rationale with linked headline numbers, and 20 headlines
+
+### Frontend Visual Style ("Ember")
+
+- Dark only. Colour tokens live in `@theme` in `fe/src/index.css`; use them instead of raw hex values
+- Inter throughout, with heavy tight numerals for scores (`numeral` utility)
+- Square corners, one thick rule under the header, hairline dividers, no glows or gradients
+- One accent colour. In data it means a score below 5 or an "Unstable" day
 
 ### Backend Service Logic
 

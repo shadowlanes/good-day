@@ -1,24 +1,16 @@
 import React, { useState } from "react";
-import {
-  ComposedChart,
-  Bar,
-  Line,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  ReferenceLine,
-} from "recharts";
-import { getGradientColor } from "../lib/colorUtils";
+import { ComposedChart, Bar, Line, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
+import { isLowScore } from "../lib/colorUtils";
+import { formatDate } from "../lib/dates";
 
+// Lines share one colour and are told apart by dash pattern
 const ASSETS = [
-  { key: "sp500", label: "S&P 500", stroke: "rgba(255,255,255,0.75)", swatch: "bg-white/70" },
-  { key: "gold", label: "GOLD", stroke: "rgba(251,191,36,0.85)", swatch: "bg-amber-400/80" },
-  { key: "qqq", label: "QQQ", stroke: "rgba(167,139,250,0.85)", swatch: "bg-violet-400/80" },
-  { key: "bitcoin", label: "BTC", stroke: "rgba(244,114,182,0.85)", swatch: "bg-pink-400/80" },
+  { key: "sp500", label: "S&P 500", dash: undefined },
+  { key: "gold", label: "Gold", dash: "3 5" },
+  { key: "qqq", label: "QQQ", dash: "10 5" },
+  { key: "bitcoin", label: "BTC", dash: "10 4 2 4" },
 ];
+const DEFAULT_SELECTED = ["sp500", "gold"];
 
 // Below this many shared days a correlation is noise, so show a dash instead
 const MIN_CORRELATION_DAYS = 5;
@@ -26,7 +18,6 @@ const MIN_CORRELATION_DAYS = 5;
 // Pearson correlation coefficient
 function pearson(a, b) {
   const n = a.length;
-  if (n === 0) return 0;
   const meanA = a.reduce((s, v) => s + v, 0) / n;
   const meanB = b.reduce((s, v) => s + v, 0) / n;
   const num = a.reduce((s, v, i) => s + (v - meanA) * (b[i] - meanB), 0);
@@ -35,250 +26,191 @@ function pearson(a, b) {
   return dA && dB ? num / (dA * dB) : 0;
 }
 
-function formatPrice(key, value) {
-  if (value == null) return "—";
-  if (key === "bitcoin") return "$" + Math.round(value).toLocaleString();
-  return "$" + Math.round(value).toLocaleString();
+const formatPrice = (value) => "$" + Math.round(value).toLocaleString("en-US");
+
+function formatCorrelation(corr) {
+  if (corr == null) return "–";
+  const text = Math.abs(corr).toFixed(2);
+  if (text === "0.00") return text;
+  return (corr > 0 ? "+" : "−") + text;
 }
 
-const CustomTooltip = ({ active, payload, visibleKeys }) => {
+// Price stats over the days that have a price for this asset
+function assetStats(history, key) {
+  const days = history.filter((h) => h[key] != null);
+  if (!days.length) return null;
+  const prices = days.map((h) => h[key]);
+  const min = Math.min(...prices);
+  return {
+    min,
+    range: Math.max(...prices) - min || 1,
+    avg: prices.reduce((s, v) => s + v, 0) / prices.length,
+    corr: days.length < MIN_CORRELATION_DAYS ? null : pearson(days.map((h) => h.score), prices),
+  };
+}
+
+const LineSample = ({ dash }) => (
+  <svg aria-hidden="true" width="24" height="4" className="flex-none">
+    <path d="M0 2H24" stroke="currentColor" strokeWidth="2.5" strokeDasharray={dash} />
+  </svg>
+);
+
+// The first label starts at the chart edge instead of centring under its bar, so it isn't cut off
+const DateTick = ({ x, y, index, payload }) => (
+  <text
+    x={index === 0 ? 0 : x}
+    y={y}
+    dy={16}
+    textAnchor={index === 0 ? "start" : "middle"}
+    fontSize={13}
+    fill="var(--color-muted-foreground)"
+  >
+    {payload.value}
+  </text>
+);
+
+const ChartTooltip = ({ active, payload, assets }) => {
   if (!active || !payload?.length) return null;
-  const d = payload[0].payload;
-  const visibleAssets = ASSETS.filter((a) => visibleKeys.includes(a.key));
+  const day = payload[0].payload;
   return (
-    <div className="bg-black/95 backdrop-blur-xl border border-white/15 rounded-sm p-3 shadow-2xl min-w-[180px]">
-      <p className="text-[9px] font-mono text-white/40 tracking-wider mb-2">{d.date}</p>
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-6">
-          <div className="flex items-center gap-1.5">
-            <div className="w-2 h-2 rounded-full" style={{ background: getGradientColor(d.score) }}></div>
-            <span className="text-[10px] font-mono text-neutral-400">PULSE</span>
-          </div>
-          <span className="text-sm font-bold font-mono" style={{ color: getGradientColor(d.score), fontFamily: "JetBrains Mono" }}>
-            {d.score.toFixed(1)}
-          </span>
-        </div>
-        {visibleAssets.map((a) =>
-          d[a.key] != null ? (
-            <div key={a.key} className="flex items-center justify-between gap-6">
-              <div className="flex items-center gap-1.5">
-                <div className="w-2 h-0.5 rounded" style={{ background: a.stroke }}></div>
-                <span className="text-[10px] font-mono text-neutral-400">{a.label}</span>
-              </div>
-              <span className="text-sm font-bold font-mono text-white/80" style={{ fontFamily: "JetBrains Mono" }}>
-                {formatPrice(a.key, d[a.key])}
-              </span>
-            </div>
-          ) : null
-        )}
+    <div className="min-w-44 border border-foreground bg-background p-3 text-sm">
+      <div className="flex items-end justify-between gap-6">
+        <span className="text-muted-foreground">{day.label}</span>
+        <span className={`text-2xl leading-none font-extrabold tracking-[-0.06em] ${isLowScore(day.score) ? "text-accent" : ""}`}>
+          {day.score.toFixed(1)}
+        </span>
       </div>
+      {assets.map((a) =>
+        day[a.key] != null ? (
+          <div key={a.key} className="mt-1.5 flex items-center justify-between gap-6">
+            <span className="flex items-center gap-2">
+              <LineSample dash={a.dash} />
+              {a.label}
+            </span>
+            <span className="font-semibold">{formatPrice(day[a.key])}</span>
+          </div>
+        ) : null
+      )}
     </div>
   );
 };
 
-const DEFAULT_SELECTED = ["sp500", "gold"];
+const MarketCorrelation = ({ history, onSelect }) => {
+  const [selected, setSelected] = useState(DEFAULT_SELECTED);
 
-const MarketCorrelation = ({ history }) => {
-  const [selected, setSelected] = useState(() => new Set(DEFAULT_SELECTED));
-
-  const toggleAsset = (key) => {
+  const toggleAsset = (key) =>
     setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        if (next.size > 1) next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
+      if (!prev.includes(key)) return [...prev, key];
+      return prev.length > 1 ? prev.filter((k) => k !== key) : prev;
     });
-  };
 
-  const visibleAssets = ASSETS.filter((a) => selected.has(a.key));
+  const assets = ASSETS.filter((a) => selected.includes(a.key)).map((a) => ({
+    ...a,
+    stats: assetStats(history, a.key),
+  }));
 
-  // Per-asset min/max for normalization
-  const ranges = {};
-  for (const a of ASSETS) {
-    const vals = history.map((h) => h[a.key]).filter((v) => v != null);
-    if (vals.length > 0) {
-      const min = Math.min(...vals);
-      const max = Math.max(...vals);
-      ranges[a.key] = { min, max, range: max - min || 1 };
-    }
-  }
-
-  const hasAny = visibleAssets.some((a) => ranges[a.key]);
-
-  if (!hasAny) {
-    return (
-      <div className="bg-gradient-to-br from-black/60 via-black/40 to-black/60 backdrop-blur-xl border border-white/10 rounded-sm flex items-center justify-center h-64">
-        <p className="text-neutral-600 text-sm font-mono">Awaiting market data</p>
-      </div>
-    );
-  }
-
-  const chartData = history.map((item) => {
-    const row = {
-      date: new Date(item.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-      score: item.score,
-    };
-    for (const a of ASSETS) {
-      const v = item[a.key];
-      row[a.key] = v ?? null;
-      const r = ranges[a.key];
-      row[`${a.key}Norm`] = v != null && r ? ((v - r.min) / r.range) * 10 : null;
+  // Prices are scaled to the 0-10 score range so every line fits the same axis
+  const chartData = history.map((day) => {
+    const row = { ...day, label: formatDate(day.date, { month: "short", day: "numeric" }) };
+    for (const { key, stats } of assets) {
+      row[`${key}Norm`] = day[key] != null ? ((day[key] - stats.min) / stats.range) * 10 : null;
     }
     return row;
   });
 
-  // Per-asset correlation vs pulse score (using only days with both values)
-  const correlations = visibleAssets.map((a) => {
-    const pairs = chartData.filter((d) => d[`${a.key}Norm`] != null);
-    if (pairs.length < MIN_CORRELATION_DAYS) return { ...a, corr: null };
-    const corr = pearson(pairs.map((d) => d.score), pairs.map((d) => d[`${a.key}Norm`]));
-    return { ...a, corr };
-  });
-
-  // Per-asset averages
-  const averages = visibleAssets.map((a) => {
-    const vals = history.map((h) => h[a.key]).filter((v) => v != null);
-    return {
-      ...a,
-      avg: vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null,
-    };
-  });
-
-  const tickInterval = Math.max(1, Math.floor(chartData.length / 8) - 1);
+  const handleChartClick = ({ activeTooltipIndex } = {}) => {
+    const day = activeTooltipIndex != null && history[Number(activeTooltipIndex)];
+    if (day) onSelect(day.date);
+  };
 
   return (
-    <div className="bg-gradient-to-br from-black/60 via-black/40 to-black/60 backdrop-blur-xl border border-white/10 rounded-sm overflow-hidden">
-      {/* Header */}
-      <div className="border-b border-white/8 px-6 py-4 bg-black/40">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <h2 className="text-xs font-mono font-medium tracking-[0.3em] text-white/50 uppercase">
-            Market Impact
-          </h2>
-          <div className="flex items-center gap-4 text-[10px] font-mono flex-wrap">
-            <div className="flex items-center gap-2">
-              <div className="flex gap-0.5">
-                <div className="w-2 h-3 rounded-sm bg-emerald-500/70"></div>
-                <div className="w-2 h-3 rounded-sm bg-amber-500/70"></div>
-                <div className="w-2 h-3 rounded-sm bg-rose-500/70"></div>
-              </div>
-              <span className="text-white/40 tracking-wider">PULSE</span>
-            </div>
-            {ASSETS.map((a) => {
-              const isOn = selected.has(a.key);
-              return (
-                <button
-                  key={a.key}
-                  onClick={() => toggleAsset(a.key)}
-                  className={`flex items-center gap-1.5 px-2 py-1 rounded-sm border transition-all duration-200 ${
-                    isOn
-                      ? "border-white/20 bg-white/5"
-                      : "border-white/15 bg-white/[0.02] hover:border-white/30 hover:bg-white/[0.06]"
-                  }`}
-                  title={isOn ? `Hide ${a.label}` : `Show ${a.label}`}
-                >
-                  <div
-                    className="w-4 h-0.5 rounded"
-                    style={{ background: a.stroke, opacity: isOn ? 1 : 0.85 }}
-                  ></div>
-                  <span className={`tracking-wider ${isOn ? "text-white/80" : "text-white/55"}`}>
-                    {a.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+    <section className="py-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-[22px] leading-tight font-bold tracking-[-0.03em]">Pulse against the markets</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Bars are daily scores. <span className="text-accent">Highlighted days fell below 5.</span>
+          </p>
         </div>
-        {/* Per-asset correlations */}
-        <div className="mt-3 flex items-center gap-4 flex-wrap">
-          <span className="text-[9px] font-mono text-white/25 tracking-wider">CORRELATION</span>
-          {correlations.map(({ key, label, corr }) => {
-            const color = corr > 0.3 ? "text-emerald-400" : corr < -0.3 ? "text-rose-400" : "text-neutral-400";
-            const tag = corr > 0.3 ? "+" : corr < -0.3 ? "−" : "·";
+        <div className="flex flex-wrap gap-2">
+          {ASSETS.map((a) => {
+            const on = selected.includes(a.key);
             return (
-              <div key={key} className="flex items-center gap-1.5">
-                <span className="text-[9px] font-mono text-white/40">{label}</span>
-                <span className={`text-[10px] font-mono font-bold tracking-widest ${color}`}>
-                  {corr == null ? "—" : `${tag} ${Math.abs(corr).toFixed(2)}`}
-                </span>
-              </div>
+              <button
+                key={a.key}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggleAsset(a.key)}
+                className={`flex h-11 items-center gap-2 border px-3 text-sm font-semibold ${
+                  on ? "border-foreground" : "text-muted-foreground hover:border-muted-foreground"
+                }`}
+              >
+                {on && <LineSample dash={a.dash} />}
+                {a.label}
+              </button>
             );
           })}
         </div>
       </div>
 
-      {/* Chart */}
-      <div className="px-4 pt-6 pb-2" style={{ height: "300px" }}>
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={chartData} margin={{ top: 4, right: 16, left: 4, bottom: 4 }} barCategoryGap="20%">
-            <CartesianGrid strokeDasharray="2 8" stroke="rgba(255,255,255,0.04)" vertical={false} />
+      <div className="h-[230px] lg:h-[310px]">
+        <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 1, height: 1 }}>
+          <ComposedChart
+            data={chartData}
+            margin={{ top: 4, right: 0, left: 0, bottom: 0 }}
+            barCategoryGap="6%"
+            onClick={handleChartClick}
+            style={{ cursor: "pointer" }}
+          >
             <XAxis
-              dataKey="date"
-              stroke="rgba(255,255,255,0.06)"
-              tick={{ fill: "rgba(255,255,255,0.28)", fontSize: 9, fontFamily: "JetBrains Mono, monospace" }}
-              axisLine={{ stroke: "rgba(255,255,255,0.06)" }}
+              dataKey="label"
+              tick={<DateTick />}
+              axisLine={{ stroke: "var(--color-foreground)" }}
               tickLine={false}
-              interval={tickInterval}
-              dy={6}
+              interval="equidistantPreserveStart"
+              minTickGap={40}
             />
-            <YAxis
-              domain={[0, 10]}
-              ticks={[0, 2, 4, 6, 8, 10]}
-              tick={{ fill: "rgba(255,255,255,0.25)", fontSize: 9, fontFamily: "JetBrains Mono, monospace" }}
-              axisLine={false}
-              tickLine={false}
-              width={20}
-            />
-            <ReferenceLine y={5} stroke="rgba(255,255,255,0.07)" strokeDasharray="4 6" />
+            <YAxis domain={[0, 10]} hide />
             <Tooltip
-              content={<CustomTooltip visibleKeys={visibleAssets.map((a) => a.key)} />}
-              cursor={{ fill: "rgba(255,255,255,0.03)" }}
+              content={<ChartTooltip assets={assets} />}
+              cursor={{ fill: "var(--color-card)" }}
+              isAnimationActive={false}
             />
-
-            <Bar dataKey="score" radius={[2, 2, 0, 0]} maxBarSize={24}>
-              {chartData.map((entry, i) => (
-                <Cell key={i} fill={getGradientColor(entry.score)} fillOpacity={0.7} />
+            <Bar dataKey="score" isAnimationActive={false}>
+              {chartData.map((day) => (
+                <Cell key={day.date} fill={isLowScore(day.score) ? "var(--color-accent)" : "var(--color-bar)"} />
               ))}
             </Bar>
-
-            {visibleAssets.map((a) => (
+            {assets.map((a) => (
               <Line
                 key={a.key}
-                type="monotone"
+                type="linear"
                 dataKey={`${a.key}Norm`}
-                stroke={a.stroke}
-                strokeWidth={1.5}
+                stroke="var(--color-foreground)"
+                strokeWidth={2.5}
+                strokeDasharray={a.dash}
                 dot={false}
-                activeDot={{ r: 3, fill: a.stroke, stroke: "#000", strokeWidth: 2 }}
+                activeDot={{ r: 4, fill: "var(--color-foreground)", stroke: "var(--color-background)", strokeWidth: 2 }}
                 connectNulls
+                isAnimationActive={false}
               />
             ))}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
 
-      {/* Footer stats */}
-      <div className="border-t border-white/5 px-6 py-3 bg-black/20 flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-6 flex-wrap">
-          {averages.map(({ key, label, avg, swatch }) => (
-            <div key={key} className="flex items-center gap-2">
-              <div className={`w-1.5 h-1.5 rounded-full ${swatch}`}></div>
-              <div>
-                <div className="text-[9px] font-mono text-white/25 tracking-wider uppercase">Avg {label}</div>
-                <div className="text-sm font-bold font-mono text-white/70" style={{ fontFamily: "JetBrains Mono" }}>
-                  {avg != null ? formatPrice(key, avg) : "—"}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="text-[9px] font-mono text-white/20 tracking-wider">
-          {chartData.length}D WINDOW
-        </div>
-      </div>
-    </div>
+      <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 sm:flex sm:gap-x-14">
+        {assets.map(({ key, label, stats }) => (
+          <div key={key}>
+            <dt className="text-sm text-muted-foreground">{label} correlation</dt>
+            <dd className="text-3xl leading-tight font-extrabold tracking-[-0.05em]">{formatCorrelation(stats?.corr)}</dd>
+            <dd className="text-sm text-muted-foreground">
+              {stats ? `Average ${formatPrice(stats.avg)}` : "No prices yet"}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 };
 
