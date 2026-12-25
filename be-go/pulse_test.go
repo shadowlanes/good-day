@@ -252,7 +252,7 @@ func TestDailyCheck(t *testing.T) {
 	if err := backfillMarket(ctx, store, s.market); err != nil {
 		t.Fatal(err)
 	}
-	code, body = call("GET", "/api/pulse/last-7-days?days=7", "", local)
+	code, body = call("GET", "/api/pulse/last-7-days", "", local)
 	expect(code, body, 200, `"sp500":7,"gold":11,"qqq":11,"bitcoin":99`)
 
 	// History has the market prices but not the large fields.
@@ -263,6 +263,17 @@ func TestDailyCheck(t *testing.T) {
 	if _, err := store.pool.Exec(ctx, `UPDATE "pulse" SET "date"=$1 WHERE "date"='2026-01-04'`, startOfDay(time.Now()).AddDate(0, 0, -7)); err != nil {
 		t.Fatal(err)
 	}
-	code, body = call("GET", "/api/pulse/last-7-days?days=7", "", local)
+	code, body = call("GET", "/api/pulse/last-7-days", "", local)
 	expect(code, body, 200, startOfDay(time.Now()).AddDate(0, 0, -7).Format("2006-01-02"))
+
+	// Older days are left out, whatever the query asks for.
+	if _, err := store.pool.Exec(ctx, `UPDATE "pulse" SET "date"=$1 WHERE "date"=$2`,
+		startOfDay(time.Now()).AddDate(0, 0, -8), startOfDay(time.Now()).AddDate(0, 0, -7)); err != nil {
+		t.Fatal(err)
+	}
+	code, body = call("GET", "/api/pulse/last-7-days?days=365", "", local)
+	expect(code, body, 200, startOfDay(time.Now()).Format("2006-01-02"))
+	if old := startOfDay(time.Now()).AddDate(0, 0, -8).Format(`"date":"2006-01-02`); strings.Contains(body, old) {
+		t.Errorf("last-7-days includes a day from 8 days ago: %s", body)
+	}
 }

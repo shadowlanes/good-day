@@ -11,7 +11,7 @@ export function useDayDetails(date) {
   const [failedDate, setFailedDate] = useState(null);
 
   useEffect(() => {
-    fetchJson("/api/pulse/last-7-days?days=7")
+    fetchJson("/api/pulse/last-7-days")
       .then((recent) => setDays((prev) => ({ ...prev, ...Object.fromEntries(recent.map((d) => [d.date, d])) })))
       // Not fatal: the days are then loaded one at a time, like older ones
       .catch((err) => console.error("Failed to load the last 7 days:", err))

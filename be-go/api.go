@@ -17,8 +17,6 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,7 +42,7 @@ func newHandler(store *Store, service *PulseService, frontendURL, port string) h
 	mux.HandleFunc("GET /api/health", a.health)
 	mux.HandleFunc("GET /api/pulse/history", a.history)
 	mux.HandleFunc("GET /api/pulse/metrics", a.metrics)
-	mux.HandleFunc("GET /api/pulse/last-7-days", a.lastDays)
+	mux.HandleFunc("GET /api/pulse/last-7-days", a.last7Days)
 	mux.HandleFunc("GET /api/pulse/details/{date}", a.details)
 	mux.HandleFunc("POST /api/pulse/trigger-check", a.triggerCheck)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -190,18 +188,8 @@ func (a *api) metrics(w http.ResponseWriter, r *http.Request) {
 	}{calculateMetrics(week), calculateMetrics(month)})
 }
 
-var leadingInt = regexp.MustCompile(`^\s*\+?(\d+)`) // what parseInt accepts
-
-var allowedDays = []int{7, 30, 90, 180, 365}
-
-func (a *api) lastDays(w http.ResponseWriter, r *http.Request) {
-	days := 30
-	if m := leadingInt.FindStringSubmatch(r.URL.Query().Get("days")); m != nil {
-		if n, err := strconv.Atoi(m[1]); err == nil && slices.Contains(allowedDays, n) {
-			days = n
-		}
-	}
-	pulses, err := a.store.pulsesSince(r.Context(), startOfDay(time.Now()).AddDate(0, 0, -days))
+func (a *api) last7Days(w http.ResponseWriter, r *http.Request) {
+	pulses, err := a.store.pulsesSince(r.Context(), startOfDay(time.Now()).AddDate(0, 0, -7))
 	if err != nil {
 		fail(w, r, "Failed to fetch pulse history", err)
 		return
