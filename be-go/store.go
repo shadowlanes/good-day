@@ -180,16 +180,127 @@ func (s *Store) updateMarket(ctx context.Context, date time.Time, m Market) erro
 	return err
 }
 
-func (s *Store) savePulse(ctx context.Context, date time.Time, a Analysis, headlines json.RawMessage, m Market) error {
+func (s *Store) savePulse(ctx context.Context, date time.Time, result CheckResult, rating DayRating, m Market) error {
+	headlines, err := json.Marshal(rating.Headlines)
+	if err != nil {
+		return err
+	}
 	now := nowMillis()
-	_, err := s.pool.Exec(ctx, `INSERT INTO "pulse" (`+pulseColumns+`)
+	_, err = s.pool.Exec(ctx, `INSERT INTO "pulse" (`+pulseColumns+`)
 		VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$11)
 		ON CONFLICT ("date") DO UPDATE SET "status"=EXCLUDED."status", "score"=EXCLUDED."score",
 			"headlines"=EXCLUDED."headlines", "rationale"=EXCLUDED."rationale", "sp500"=EXCLUDED."sp500",
 			"gold"=EXCLUDED."gold", "qqq"=EXCLUDED."qqq", "bitcoin"=EXCLUDED."bitcoin", "updatedAt"=EXCLUDED."updatedAt"`,
-		newID(now), date.UTC(), a.Status, a.Score, string(headlines), a.Rationale,
+		newID(now), date.UTC(), result.Status, result.Score, string(headlines), rating.Rationale,
 		m.SP500, m.Gold, m.QQQ, m.Bitcoin, now)
 	return err
+}
+
+// addNews keeps the first version of each item, with its best rank so far, and drops items
+// older than a week.
+func (s *Store) addNews(ctx context.Context, articles []Article) error {
+	batch := &pgx.Batch{}
+	for _, a := range articles {
+		batch.Queue(`INSERT INTO "news_item" ("url","title","description","source","publishedAt","rank")
+			VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT ("url") DO UPDATE SET "rank"=LEAST("news_item"."rank", EXCLUDED."rank")`,
+			a.URL, a.Title, a.Description, a.Source.Name, a.PublishedAt.UTC(), a.rank)
+	}
+	batch.Queue(`DELETE FROM "news_item" WHERE "publishedAt" < $1`, time.Now().UTC().AddDate(0, 0, -7))
+	return s.pool.SendBatch(ctx, batch).Close()
+}
+
+func (s *Store) newsOn(ctx context.Context, date time.Time) ([]Article, error) {
+	rows, err := s.pool.Query(ctx, `SELECT "title","url","description","source","publishedAt","rank" FROM "news_item"
+		WHERE "publishedAt" >= $1 AND "publishedAt" < $2 ORDER BY "publishedAt","url"`, date.UTC(), date.UTC().AddDate(0, 0, 1))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (a Article, err error) {
+		err = row.Scan(&a.Title, &a.URL, &a.Description, &a.Source.Name, &a.PublishedAt.Time, &a.rank)
+		return
+	})
+}
+
+func (s *Store) baseline(ctx context.Context) (Baseline, error) {
+	var b Baseline
+	err := s.pool.QueryRow(ctx, `SELECT "mean","sd" FROM "baseline"`).Scan(&b.Mean, &b.SD)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return defaultBaseline, nil
+	}
+	return b, err
+}
+
+// rated matches rows whose headlines already carry ratings: those saved by the current daily check.
+const rated = `jsonb_path_exists("headlines", '$[*].reach')`
+
+func (s *Store) unratedDays(ctx context.Context) ([]time.Time, error) {
+	rows, err := s.pool.Query(ctx, `SELECT "date" FROM "pulse" WHERE "staged" IS NULL AND NOT `+rated+` ORDER BY "date"`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[time.Time])
+}
+
+func (s *Store) stageRating(ctx context.Context, date time.Time, r DayRating) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE "pulse" SET "staged"=$2::jsonb WHERE "date"=$1`, date.UTC(), string(data))
+	return err
+}
+
+// applyRatings replaces the shown result of every staged day and rescores the days that
+// were already rated, all against a new baseline. What a staged day showed before is kept
+// in "previous".
+func (s *Store) applyRatings(ctx context.Context) (b Baseline, n int, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT "date", COALESCE("staged", jsonb_build_object('headlines',"headlines",'rationale',"rationale")),
+			"staged" IS NOT NULL FROM "pulse" WHERE "staged" IS NOT NULL OR `+rated+` FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		type day struct {
+			date   time.Time
+			rating DayRating
+			staged bool
+		}
+		days, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (d day, err error) {
+			err = row.Scan(&d.date, &d.rating, &d.staged)
+			return
+		})
+		if err != nil {
+			return err
+		}
+		raw := make([]float64, len(days))
+		for i, d := range days {
+			raw[i] = d.rating.raw()
+		}
+		if b, err = measureBaseline(raw); err != nil {
+			return err
+		}
+		for i, d := range days {
+			headlines, err := json.Marshal(d.rating.Headlines)
+			if err != nil {
+				return err
+			}
+			score := b.score(raw[i])
+			if _, err := tx.Exec(ctx, `UPDATE "pulse" SET
+				"previous"=CASE WHEN $6 THEN COALESCE("previous", jsonb_build_object('status',"status",'score',"score",
+					'headlines',"headlines",'rationale',"rationale")) ELSE "previous" END,
+				"status"=$2, "score"=$3, "headlines"=$4::jsonb, "rationale"=$5, "staged"=NULL, "updatedAt"=$7 WHERE "date"=$1`,
+				d.date, statusFor(score), score, string(headlines), d.rating.Rationale, d.staged, nowMillis()); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM "baseline"`); err != nil {
+			return err
+		}
+		n = len(days)
+		_, err = tx.Exec(ctx, `INSERT INTO "baseline" ("mean","sd") VALUES ($1,$2)`, b.Mean, b.SD)
+		return err
+	})
+	return b, n, err
 }
 
 func nowMillis() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }

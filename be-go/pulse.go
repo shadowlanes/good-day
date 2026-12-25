@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
-	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,31 +20,70 @@ import (
 //go:embed system_prompt.txt
 var systemPrompt string
 
-const geminiAttempts = 3
+const (
+	geminiAttempts = 5
+	maxHeadlines   = 10
+	maxPerEvent    = 2
+	maxDomestic    = 2
+)
+
+var errDailyQuota = errors.New("the Gemini quota for today is used up")
 
 type PulseService struct {
-	store                        *Store
-	market                       *marketClient
-	newsKey, gnewsKey, geminiKey string
-	newsURL, gnewsURL, geminiURL string
-	geminiRetryDelay             time.Duration
+	store                *Store
+	market               *marketClient
+	geminiKey, geminiURL string
+	wikipediaURL         string
+	feeds                []feed
+	geminiRetryDelay     time.Duration
 }
 
-func newPulseService(store *Store, market *marketClient, newsKey, gnewsKey, geminiKey string) *PulseService {
+func newPulseService(store *Store, market *marketClient, geminiKey string) *PulseService {
 	return &PulseService{
-		store: store, market: market,
-		newsKey: newsKey, gnewsKey: gnewsKey, geminiKey: geminiKey,
-		newsURL:          "https://newsapi.org/v2/top-headlines",
-		gnewsURL:         "https://gnews.io/api/v4/search",
+		store: store, market: market, geminiKey: geminiKey,
 		geminiURL:        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent",
-		geminiRetryDelay: time.Second,
+		wikipediaURL:     wikipediaURL,
+		feeds:            worldFeeds,
+		geminiRetryDelay: 2 * time.Second,
 	}
 }
 
-type Analysis struct {
-	Status    string
-	Score     float64
-	Rationale string
+// Baseline is the raw rating of a normal day and how much days vary around it.
+type Baseline struct{ Mean, SD float64 }
+
+// defaultBaseline comes from a 30-day dry run. "pulse rescore -apply" replaces it with one
+// measured over every stored day.
+var defaultBaseline = Baseline{Mean: -1.256, SD: 0.516}
+
+// score maps a raw rating to 0-10, where 5 is a normal day and 2 points are one standard deviation.
+func (b Baseline) score(raw float64) float64 {
+	return toFixed1(min(10, max(0, 5+2*(raw-b.Mean)/b.SD)))
+}
+
+func statusFor(score float64) string {
+	if score >= 5 {
+		return "Good"
+	}
+	return "Bad"
+}
+
+// DayRating is the model's work for one day, before calibration.
+type DayRating struct {
+	Headlines []Article `json:"headlines"`
+	Rationale string    `json:"rationale"`
+}
+
+// raw is the average impact, weighted by reach, from -5 to 5.
+func (d DayRating) raw() float64 {
+	sum, weight := 0, 0
+	for _, a := range d.Headlines {
+		sum += a.Impact * a.Reach
+		weight += a.Reach
+	}
+	if weight == 0 {
+		return math.NaN()
+	}
+	return float64(sum) / float64(weight)
 }
 
 type CheckResult struct {
@@ -76,136 +117,242 @@ func (s *PulseService) runDailyCheck(ctx context.Context, at time.Time) (*CheckR
 	marketDone := make(chan Market, 1)
 	go func() { marketDone <- s.market.fillGaps(marketCtx, date, Market{}) }()
 
-	articles, err := s.extractNews(ctx, date)
+	candidates, err := s.candidates(ctx, date)
 	if err != nil {
 		log.Printf("Error fetching news: %v", err)
 		return nil, err
 	}
-	market := <-marketDone
-	log.Printf("Extracted %d headlines...", len(articles))
+	log.Printf("Found %d candidate headlines...", len(candidates))
 
-	analysis, err := s.analyze(ctx, articles)
+	rating, err := s.rateDay(ctx, candidates)
 	if err != nil {
 		log.Printf("Error analyzing pulse: %v", err)
 		return nil, err
 	}
-	headlines, err := json.Marshal(articles)
+	baseline, err := s.store.baseline(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.savePulse(ctx, date, analysis, headlines, market); err != nil {
+	score := baseline.score(rating.raw())
+	result := &CheckResult{Status: statusFor(score), Score: score}
+	if err := s.store.savePulse(ctx, date, *result, rating, <-marketDone); err != nil {
 		return nil, err
 	}
-	log.Printf("Pulse Check Complete: %s (%v)", analysis.Status, analysis.Score)
-	return &CheckResult{Status: analysis.Status, Score: analysis.Score}, nil
+	log.Printf("Pulse Check Complete: %s (%v)", result.Status, result.Score)
+	return result, nil
 }
 
-// extractNews returns articles as raw JSON so they are stored exactly as received.
-func (s *PulseService) extractNews(ctx context.Context, date time.Time) ([]json.RawMessage, error) {
+// collectNews adds the current feed items to the pool that the daily check picks from.
+// Some feeds only go back a few hours, so this has to run several times a day.
+func (s *PulseService) collectNews(ctx context.Context) error {
+	articles := fetchFeeds(ctx, s.feeds)
+	log.Printf("Collected %d feed items", len(articles))
+	return s.store.addNews(ctx, articles)
+}
+
+// candidates returns the day's news. Past days come from Wikipedia. Its page for today is
+// only partly written when the daily check runs, so feed items complete it.
+func (s *PulseService) candidates(ctx context.Context, date time.Time) ([]Article, error) {
 	today := date.Equal(startOfDay(time.Now()))
-	var body []byte
-	var err error
+	days, err := fetchWikipedia(ctx, s.wikipediaURL, []time.Time{date})
+	articles := days[date]
 	if today {
-		body, err = getBody(ctx, s.newsURL, url.Values{
-			"language": {"en"}, "pageSize": {"20"}, "category": {"general"}, "apiKey": {s.newsKey},
-		})
-	} else {
-		day := date.Format(time.DateOnly)
-		body, err = getBody(ctx, s.gnewsURL, url.Values{
-			"q":     {"world OR news OR humanity OR progress"},
-			"token": {s.gnewsKey}, "lang": {"en"}, "max": {"20"}, "sortby": {"relevance"},
-			"from": {day + "T00:00:00Z"}, "to": {day + "T23:59:59Z"},
-		})
-	}
-	if err != nil {
+		if err != nil {
+			log.Printf("Using feeds only: %v", err)
+		}
+		if err := s.collectNews(ctx); err != nil {
+			return nil, err
+		}
+		items, err := s.store.newsOn(ctx, date)
+		if err != nil {
+			return nil, err
+		}
+		articles = shortlist(articles, items)
+	} else if err != nil {
 		return nil, err
 	}
-	var data struct{ Articles []json.RawMessage }
-	if err := json.Unmarshal(body, &data); err != nil {
-		return nil, fmt.Errorf("invalid news response: %w", err)
+	if len(articles) == 0 {
+		return nil, fmt.Errorf("no news found for %s", date.Format(time.DateOnly))
 	}
-	if data.Articles == nil {
-		if today {
-			return nil, errors.New("news response has no articles")
+	return articles, nil
+}
+
+func buildPrompt(articles []Article) string {
+	var b strings.Builder
+	for i, a := range articles {
+		fmt.Fprintf(&b, "%d. %s", i+1, a.Title)
+		if a.Description != "" {
+			fmt.Fprintf(&b, " | %s", a.Description)
 		}
-		data.Articles = []json.RawMessage{} // stored as [], not null
+		fmt.Fprintf(&b, " [%s]\n", a.Source.Name)
 	}
-	return data.Articles, nil
+	return b.String()
 }
 
-func buildPrompt(articles []json.RawMessage) string {
-	lines := make([]string, len(articles))
-	for i, raw := range articles {
-		var a map[string]any
-		_ = json.Unmarshal(raw, &a) // a malformed article just has no text
-		lines[i] = fmt.Sprintf("%d. %s: %s", i+1, promptText(a, "title"), promptText(a, "description"))
-	}
-	return "Analyze these 20 headlines from today:\n" + strings.Join(lines, "\n")
+type object = map[string]any
+
+var ratingSchema = object{
+	"type":             "OBJECT",
+	"required":         []string{"stories", "rationale"},
+	"propertyOrdering": []string{"stories", "rationale"},
+	"properties": object{
+		"stories": object{"type": "ARRAY", "items": object{
+			"type":             "OBJECT",
+			"required":         []string{"item", "event", "domestic", "impact", "reach"},
+			"propertyOrdering": []string{"item", "event", "domestic", "impact", "reach"},
+			"properties": object{
+				"item":     object{"type": "INTEGER"},
+				"event":    object{"type": "STRING"},
+				"domestic": object{"type": "BOOLEAN"},
+				"impact":   object{"type": "INTEGER"},
+				"reach":    object{"type": "INTEGER"},
+			},
+		}},
+		"rationale": object{"type": "STRING"},
+	},
 }
 
-// promptText keeps the original prompt wording, where absent values print as
-// "null" or "undefined".
-func promptText(article map[string]any, key string) string {
-	v, ok := article[key]
-	switch {
-	case !ok:
-		return "undefined"
-	case v == nil:
-		return "null"
+type ratedDay struct {
+	Stories []struct {
+		Item     int
+		Event    string
+		Domestic bool
+		Impact   int
+		Reach    int
 	}
-	return fmt.Sprint(v)
+	Rationale string
 }
 
-func (s *PulseService) analyze(ctx context.Context, articles []json.RawMessage) (Analysis, error) {
-	type part struct {
-		Text string `json:"text"`
-	}
-	payload, err := json.Marshal(map[string]any{
-		"generationConfig":  map[string]any{"temperature": 0},
-		"systemInstruction": map[string]any{"parts": []part{{systemPrompt}}},
-		"contents":          []any{map[string]any{"role": "user", "parts": []part{{buildPrompt(articles)}}}},
+// rateDay has the model select and rate the headlines of one day.
+func (s *PulseService) rateDay(ctx context.Context, articles []Article) (DayRating, error) {
+	payload, err := json.Marshal(object{
+		"generationConfig":  object{"temperature": 0, "responseMimeType": "application/json", "responseSchema": ratingSchema},
+		"systemInstruction": object{"parts": []object{{"text": systemPrompt}}},
+		"contents":          []object{{"role": "user", "parts": []object{{"text": buildPrompt(articles)}}}},
 	})
 	if err != nil {
-		return Analysis{}, err
+		return DayRating{}, err
 	}
 	for attempt := 1; ; attempt++ {
-		text, retry, err := s.callGemini(ctx, payload)
+		text, wait, err := s.callGemini(ctx, payload)
 		if err == nil {
-			return parseAnalysis(text)
+			var rating DayRating
+			if rating, err = parseRating(text, articles); err == nil {
+				return rating, nil
+			}
+			wait = 0
+		} else if wait < 0 {
+			return DayRating{}, err
 		}
-		if !retry || attempt == geminiAttempts {
-			return Analysis{}, err
+		if attempt == geminiAttempts {
+			return DayRating{}, err
 		}
 		log.Printf("Gemini attempt %d/%d failed: %v", attempt, geminiAttempts, err)
-		if err := sleep(ctx, s.geminiRetryDelay<<(attempt-1)); err != nil {
-			return Analysis{}, err
+		if err := sleep(ctx, max(wait, s.geminiRetryDelay<<(attempt-1))); err != nil {
+			return DayRating{}, err
 		}
 	}
 }
 
-func (s *PulseService) callGemini(ctx context.Context, payload []byte) (text string, retry bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+func parseRating(text string, articles []Article) (DayRating, error) {
+	var rated ratedDay
+	if err := json.Unmarshal([]byte(text), &rated); err != nil {
+		return DayRating{}, fmt.Errorf("invalid rating JSON: %w", err)
+	}
+	return pickHeadlines(rated, articles)
+}
+
+// pickHeadlines applies the limits that the model does not always respect. Domestic stories
+// over their limit only fill places that would otherwise stay empty.
+func pickHeadlines(r ratedDay, articles []Article) (DayRating, error) {
+	var rating DayRating
+	position := map[int]int{} // item number -> place in the final list, 0 if left out
+	perEvent := map[string]int{}
+	domestic := 0
+	for _, fill := range []bool{false, true} {
+		for _, story := range r.Stories {
+			if story.Item < 1 || story.Item > len(articles) {
+				return rating, fmt.Errorf("unknown item %d", story.Item)
+			}
+			if story.Impact < -5 || story.Impact > 5 || story.Reach < 1 || story.Reach > 5 {
+				return rating, fmt.Errorf("rating out of range for item %d", story.Item)
+			}
+			event := strings.ToLower(strings.TrimSpace(story.Event))
+			if position[story.Item] != 0 || len(rating.Headlines) == maxHeadlines ||
+				(event != "" && perEvent[event] == maxPerEvent) || (story.Domestic && domestic >= maxDomestic && !fill) {
+				continue
+			}
+			perEvent[event]++
+			if story.Domestic {
+				domestic++
+			}
+			a := articles[story.Item-1]
+			a.Impact, a.Reach = story.Impact, story.Reach
+			rating.Headlines = append(rating.Headlines, a)
+			position[story.Item] = len(rating.Headlines)
+		}
+	}
+	if len(rating.Headlines) == 0 {
+		return rating, errors.New("no headlines were picked")
+	}
+	if rating.Rationale = renumberCitations(r.Rationale, position); rating.Rationale == "" {
+		return rating, errors.New("the rationale is missing")
+	}
+	return rating, nil
+}
+
+var citationRE = regexp.MustCompile(`(?i)\s*\(\s*(?:headlines?|items?)\s+([^)]*)\)`)
+var numberRE = regexp.MustCompile(`\d+`)
+
+// renumberCitations turns item numbers into places in the final list, the form the frontend links.
+func renumberCitations(text string, position map[int]int) string {
+	return strings.TrimSpace(citationRE.ReplaceAllStringFunc(text, func(match string) string {
+		var places []string
+		for _, n := range numberRE.FindAllString(match, -1) {
+			item, _ := strconv.Atoi(n)
+			if p := position[item]; p != 0 {
+				places = append(places, strconv.Itoa(p))
+			}
+		}
+		if len(places) == 0 {
+			return ""
+		}
+		return " (Headlines " + strings.Join(places, ", ") + ")"
+	}))
+}
+
+// callGemini returns how long to wait before a retry along with an error; a negative wait
+// means that a retry is pointless.
+func (s *PulseService) callGemini(ctx context.Context, payload []byte) (text string, wait time.Duration, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.geminiURL, bytes.NewReader(payload))
 	if err != nil {
-		return "", false, err
+		return "", -1, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", s.geminiKey)
 	// Not httpClient: generation may take longer than its 30s limit.
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", true, withoutURL(err)
+		return "", 0, withoutURL(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", true, err
+		return "", 0, err
 	}
 
 	var data struct {
-		Error      struct{ Message string }
-		Candidates []struct {
+		Error struct {
+			Message string
+			Details []struct {
+				RetryDelay string
+				Violations []struct{ QuotaID string }
+			}
+		}
+		ModelVersion string
+		Candidates   []struct {
 			Content struct {
 				Parts []struct {
 					Text    string
@@ -220,13 +367,26 @@ func (s *PulseService) callGemini(ctx context.Context, payload []byte) (text str
 		if message == "" {
 			message = fmt.Sprintf("Gemini request failed with status code %d", code)
 		}
-		return "", code == 408 || code == 409 || code == 429 || code >= 500, errors.New(message)
+		for _, d := range data.Error.Details {
+			for _, v := range d.Violations {
+				if strings.Contains(v.QuotaID, "PerDay") {
+					return "", -1, fmt.Errorf("%w: %s", errDailyQuota, message)
+				}
+			}
+			if delay, err := time.ParseDuration(d.RetryDelay); err == nil {
+				wait = min(delay, 2*time.Minute)
+			}
+		}
+		if code == 408 || code == 409 || code == 429 || code >= 500 {
+			return "", wait, errors.New(message)
+		}
+		return "", -1, errors.New(message)
 	}
 	if parseErr != nil {
-		return "", false, fmt.Errorf("invalid Gemini response: %w", parseErr)
+		return "", -1, fmt.Errorf("invalid Gemini response: %w", parseErr)
 	}
 	if len(data.Candidates) == 0 {
-		return "", false, errors.New("Gemini returned no candidates")
+		return "", -1, errors.New("Gemini returned no candidates")
 	}
 	var b strings.Builder
 	for _, p := range data.Candidates[0].Content.Parts {
@@ -234,32 +394,6 @@ func (s *PulseService) callGemini(ctx context.Context, payload []byte) (text str
 			b.WriteString(p.Text)
 		}
 	}
-	return b.String(), false, nil
-}
-
-// parseAnalysis reads the outermost {...} of the reply, which may be wrapped in
-// prose or a code fence. Without one it falls back to a keyword check.
-func parseAnalysis(text string) (Analysis, error) {
-	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
-	if start < 0 || end < start {
-		if strings.Contains(strings.ToLower(text), "good") {
-			return Analysis{"Good", 7, text}, nil
-		}
-		return Analysis{"Bad", 3, text}, nil
-	}
-	var r struct {
-		Status, Rationale *string
-		Score             *float64
-	}
-	if err := json.Unmarshal([]byte(text[start:end+1]), &r); err != nil {
-		return Analysis{}, fmt.Errorf("invalid analysis JSON: %w", err)
-	}
-	if r.Status == nil || r.Rationale == nil {
-		return Analysis{}, errors.New("analysis is missing status or rationale")
-	}
-	score := 5.0 // the column default, used when the score is missing
-	if r.Score != nil {
-		score = *r.Score
-	}
-	return Analysis{*r.Status, score, *r.Rationale}, nil
+	log.Printf("Rated by %s", data.ModelVersion) // "latest" moves; this shows when scores may shift
+	return b.String(), 0, nil
 }

@@ -2,3 +2,4 @@
 .env.local
 /pulse
 /be-go
+/preview.json
