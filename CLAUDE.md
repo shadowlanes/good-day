@@ -96,6 +96,7 @@ pulse/
 │   ├── rescore.go             # preview and rescore commands
 │   ├── market.go              # Market prices and backfill
 │   ├── store.go               # Database access
+│   ├── logging.go             # JSON logger and log levels
 │   ├── schema.sql             # Database schema, applied at startup
 │   ├── openapi.json           # API docs
 │   ├── system_prompt.txt      # Gemini prompt
@@ -291,6 +292,13 @@ psql $DATABASE_URL
 ```
 
 ### View Logs
+
+The backend logs JSON lines to stdout with `log/slog`, so Dozzle can filter by `level`:
+- `ERROR`: the daily check, a request (500), the database or startup failed
+- `WARN`: the app carried on (a feed failed, a retry, an incomplete backfill, work cancelled by a deploy)
+- `INFO`: normal progress
+
+Return errors and let the caller log them once, with `logFailure` (`be-go/logging.go`).
 
 Backend logs include:
 - Feed items and candidate counts

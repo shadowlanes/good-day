@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"math"
 	"net/url"
 	"regexp"
@@ -64,7 +64,7 @@ func (c *marketClient) get(ctx context.Context, params url.Values) ([]byte, erro
 // fetchSeries returns nil when the data is unavailable; failures are logged, not returned.
 func (c *marketClient) fetchSeries(ctx context.Context, symbol string) series {
 	if c.apiKey == "" {
-		log.Printf("ALPHA_VANTAGE_API_KEY is not defined, skipping %s fetch", symbol)
+		slog.Warn("ALPHA_VANTAGE_API_KEY is not defined, skipping fetch", "symbol", symbol)
 		return nil
 	}
 	params := url.Values{"symbol": {symbol}, "apikey": {c.apiKey}}
@@ -87,13 +87,13 @@ func (c *marketClient) fetchSeries(ctx context.Context, symbol string) series {
 			}
 			throttled := throttledPattern.MatchString(message)
 			// Alpha Vantage quotes the key back in some of its messages.
-			log.Printf("Alpha Vantage returned no time series for %s (throttled=%t), attempt %d/%d: %s",
-				symbol, throttled, attempt, alphaVantageAttempts, strings.ReplaceAll(message, c.apiKey, "***"))
+			slog.Warn("Alpha Vantage returned no time series", "symbol", symbol, "throttled", throttled,
+				"attempt", attempt, "maxAttempts", alphaVantageAttempts, "reason", strings.ReplaceAll(message, c.apiKey, "***"))
 			if !throttled {
 				return nil
 			}
 		} else {
-			log.Printf("Error fetching %s data, attempt %d/%d: %v", symbol, attempt, alphaVantageAttempts, err)
+			slog.Warn("Fetching market data failed", "symbol", symbol, "attempt", attempt, "maxAttempts", alphaVantageAttempts, "err", err)
 		}
 		if attempt < alphaVantageAttempts && sleep(ctx, c.retryDelay*time.Duration(attempt)) != nil {
 			return nil
@@ -162,10 +162,10 @@ func backfillMarket(ctx context.Context, store *Store, client *marketClient) err
 		return err
 	}
 	if len(rows) == 0 {
-		log.Print("Backfill: no missing market data in the last 90 days.")
+		slog.Info("Backfill: no missing market data in the last 90 days")
 		return nil
 	}
-	log.Printf("Backfill: %d rows have missing market data. Fetching series...", len(rows))
+	slog.Info("Backfill: fetching missing market data", "rows", len(rows))
 
 	updates := make([]Market, len(rows))
 	var failed []string
@@ -199,10 +199,10 @@ func backfillMarket(ctx context.Context, store *Store, client *marketClient) err
 		}
 		updated++
 	}
-	log.Printf("Backfill complete: updated %d rows.", updated)
+	slog.Info("Backfill finished", "updated", updated)
 	if len(failed) > 0 {
-		log.Printf("WARNING: backfill incomplete, failed to fetch: %s. Likely the Alpha Vantage quota "+
-			"(free tier: 25 calls/day). The next daily run will retry the gaps.", strings.Join(failed, ", "))
+		slog.Warn("Backfill incomplete, likely the Alpha Vantage quota (free tier: 25 calls/day). "+
+			"The next daily run will retry the gaps.", "failed", failed)
 	}
 	return errors.Join(errs...)
 }

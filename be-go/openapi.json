@@ -47,6 +47,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid date"
           }
         }
       }
@@ -186,6 +189,9 @@
           "200": {
             "description": "Pulse data including headlines and rationale"
           },
+          "400": {
+            "description": "Invalid date"
+          },
           "404": {
             "description": "Pulse not found"
           }
@@ -214,6 +220,9 @@
         "responses": {
           "200": {
             "description": "Pulse check result"
+          },
+          "400": {
+            "description": "Invalid date"
           },
           "403": {
             "description": "Forbidden - Only accessible from localhost"

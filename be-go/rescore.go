@@ -6,7 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"os"
 	"slices"
@@ -36,7 +36,7 @@ func (s *PulseService) ratePastDays(ctx context.Context, days []time.Time, save 
 			if err := save(day, rating); err != nil {
 				return err
 			}
-			log.Printf("Rated %s", name)
+			slog.Info("Rated day", "date", name)
 			// The free tier allows 15 requests per minute.
 			if err := sleep(ctx, 2*s.geminiRetryDelay); err != nil {
 				return err
@@ -108,7 +108,7 @@ func runPreview(ctx context.Context, service *PulseService, args []string) error
 	if err != nil {
 		return err
 	}
-	log.Printf("%d days, baseline mean %.3f sd %.3f", len(raw), baseline.Mean, baseline.SD)
+	slog.Info("Preview complete", "days", len(raw), "mean", baseline.Mean, "sd", baseline.SD)
 	return nil
 }
 
@@ -133,17 +133,17 @@ func runRescore(ctx context.Context, service *PulseService, args []string) error
 		if err != nil {
 			return err
 		}
-		log.Printf("Rescored %d days, baseline mean %.3f sd %.3f", n, baseline.Mean, baseline.SD)
+		slog.Info("Rescore applied", "days", n, "mean", baseline.Mean, "sd", baseline.SD)
 		return nil
 	}
 
 	todo := days[:min(len(days), max(0, *maxDays))]
-	log.Printf("%d days to rate, %d in this run", len(days), len(todo))
+	slog.Info("Rating days", "unrated", len(days), "thisRun", len(todo))
 	if err := service.ratePastDays(ctx, todo, func(day time.Time, r DayRating) error {
 		return store.stageRating(ctx, day, r)
 	}); err != nil {
 		return fmt.Errorf("%w (finished days are saved; run again to continue)", err)
 	}
-	log.Printf("%d days left", len(days)-len(todo))
+	slog.Info("Rating run complete", "daysLeft", len(days)-len(todo))
 	return nil
 }

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"math"
 	"net/http"
 	"regexp"
@@ -105,13 +105,13 @@ func (s *PulseService) runDailyCheck(ctx context.Context, at time.Time) (*CheckR
 			if err := s.store.updateMarket(ctx, date, found); err != nil {
 				return nil, err
 			}
-			log.Printf("Filled missing market data for %s", day)
+			slog.Info("Filled missing market data", "date", day)
 		}
-		log.Printf("Pulse entry exists for %s.", day)
+		slog.Info("Pulse entry exists", "date", day)
 		return &CheckResult{existing.Status, existing.Score, "Entry already exists"}, nil
 	}
 
-	log.Printf("Running Daily Pulse Check for %s...", day)
+	slog.Info("Running daily pulse check", "date", day)
 	marketCtx, cancel := context.WithCancel(ctx)
 	defer cancel() // stop spending quota if the news fetch fails
 	marketDone := make(chan Market, 1)
@@ -119,15 +119,13 @@ func (s *PulseService) runDailyCheck(ctx context.Context, at time.Time) (*CheckR
 
 	candidates, err := s.candidates(ctx, date)
 	if err != nil {
-		log.Printf("Error fetching news: %v", err)
-		return nil, err
+		return nil, fmt.Errorf("fetching news: %w", err)
 	}
-	log.Printf("Found %d candidate headlines...", len(candidates))
+	slog.Info("Found candidate headlines", "count", len(candidates))
 
 	rating, err := s.rateDay(ctx, candidates)
 	if err != nil {
-		log.Printf("Error analyzing pulse: %v", err)
-		return nil, err
+		return nil, fmt.Errorf("analyzing pulse: %w", err)
 	}
 	baseline, err := s.store.baseline(ctx)
 	if err != nil {
@@ -138,7 +136,7 @@ func (s *PulseService) runDailyCheck(ctx context.Context, at time.Time) (*CheckR
 	if err := s.store.savePulse(ctx, date, *result, rating, <-marketDone); err != nil {
 		return nil, err
 	}
-	log.Printf("Pulse Check Complete: %s (%v)", result.Status, result.Score)
+	slog.Info("Pulse check complete", "date", day, "status", result.Status, "score", result.Score)
 	return result, nil
 }
 
@@ -146,7 +144,7 @@ func (s *PulseService) runDailyCheck(ctx context.Context, at time.Time) (*CheckR
 // Some feeds only go back a few hours, so this has to run several times a day.
 func (s *PulseService) collectNews(ctx context.Context) error {
 	articles := fetchFeeds(ctx, s.feeds)
-	log.Printf("Collected %d feed items", len(articles))
+	slog.Info("Collected feed items", "count", len(articles))
 	return s.store.addNews(ctx, articles)
 }
 
@@ -158,7 +156,7 @@ func (s *PulseService) candidates(ctx context.Context, date time.Time) ([]Articl
 	articles := days[date]
 	if today {
 		if err != nil {
-			log.Printf("Using feeds only: %v", err)
+			slog.Warn("Wikipedia failed, using feeds only", "err", err)
 		}
 		if err := s.collectNews(ctx); err != nil {
 			return nil, err
@@ -247,7 +245,7 @@ func (s *PulseService) rateDay(ctx context.Context, articles []Article) (DayRati
 		if attempt == geminiAttempts {
 			return DayRating{}, err
 		}
-		log.Printf("Gemini attempt %d/%d failed: %v", attempt, geminiAttempts, err)
+		slog.Warn("Gemini attempt failed, retrying", "attempt", attempt, "maxAttempts", geminiAttempts, "err", err)
 		if err := sleep(ctx, max(wait, s.geminiRetryDelay<<(attempt-1))); err != nil {
 			return DayRating{}, err
 		}
@@ -394,6 +392,6 @@ func (s *PulseService) callGemini(ctx context.Context, payload []byte) (text str
 			b.WriteString(p.Text)
 		}
 	}
-	log.Printf("Rated by %s", data.ModelVersion) // "latest" moves; this shows when scores may shift
+	slog.Info("Rated by Gemini", "model", data.ModelVersion) // "latest" moves; this shows when scores may shift
 	return b.String(), 0, nil
 }
