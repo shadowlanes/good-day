@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { isLowScore } from "../lib/colorUtils";
 import { dayKey, formatDate, lastDays } from "../lib/dates";
 
@@ -34,17 +34,16 @@ const PulseCalendar = ({ history, selectedDate, onSelect, days }) => {
   const selectedKey = selectedDate && dayKey(selectedDate);
   const selectedIndex = dates.indexOf(selectedKey);
 
-  const [requestedWeek, setWeek] = useState(0);
   const [showAll, setShowAll] = useState(false);
 
-  // Keep the selected day in view when it changes elsewhere, such as from the chart
-  useEffect(() => {
-    setWeek(Math.max(0, Math.floor(selectedIndex / WEEK)));
-  }, [selectedIndex, days]);
+  // Show the selected day's week. Paging with the arrows only lasts until the
+  // selection or range changes, such as from the chart.
+  const view = `${selectedKey}/${days}`;
+  const [paged, setPaged] = useState(null);
+  const week = paged?.view === view ? paged.week : Math.max(0, Math.floor(selectedIndex / WEEK));
+  const setWeek = (next) => setPaged({ view, week: next });
 
   const lastWeek = Math.ceil(dates.length / WEEK) - 1;
-  // A shorter range can leave the requested week out of bounds for one render
-  const week = Math.min(requestedWeek, lastWeek);
   const weekDates = dates.slice(week * WEEK, (week + 1) * WEEK).reverse();
   const listCount = showAll ? dates.length : Math.max(LIST_PREVIEW, selectedIndex + 1);
 

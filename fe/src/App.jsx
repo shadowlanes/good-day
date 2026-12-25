@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import PulseCalendar from "./components/PulseCalendar";
 import PulseMetrics from "./components/PulseMetrics";
 import PulseDetail from "./components/PulseDetail";
@@ -28,16 +28,16 @@ const Message = ({ title, children }) => (
 function App() {
   const [history, setHistory] = useState([]);
   const [selectedDate, setSelectedDate] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [rangeDays, setRangeDays] = useState(30);
-  const isInitialLoad = useRef(true);
+  // The range the current data belongs to, or null before the first response
+  const [loadedDays, setLoadedDays] = useState(null);
+  const loading = loadedDays === null;
+  const refreshing = loadedDays !== rangeDays;
 
   useEffect(() => {
     // Ignore a slow response for a range the user has already left
     let stale = false;
-    if (!isInitialLoad.current) setRefreshing(true);
 
     const apiUrl = import.meta.env.VITE_API_URL;
     fetch(`${apiUrl}/api/pulse/last-7-days?days=${rangeDays}`)
@@ -52,7 +52,6 @@ function App() {
         // Filter out today's data
         const todayStr = new Date().toISOString().split("T")[0];
         setHistory(data.filter((item) => !item.date.startsWith(todayStr)));
-        isInitialLoad.current = false;
         setError(null);
       })
       .catch((err) => {
@@ -61,9 +60,7 @@ function App() {
         setError(err.message);
       })
       .finally(() => {
-        if (stale) return;
-        setLoading(false);
-        setRefreshing(false);
+        if (!stale) setLoadedDays(rangeDays);
       });
 
     return () => {
