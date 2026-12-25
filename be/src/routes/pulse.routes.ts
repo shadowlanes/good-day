@@ -137,7 +137,15 @@ router.get("/metrics", async (req, res) => {
  * @swagger
  * /api/pulse/last-7-days:
  *   get:
- *     summary: Get complete pulse data for the last 7 days
+ *     summary: Get complete pulse data for the last N days
+ *     parameters:
+ *       - in: query
+ *         name: days
+ *         schema:
+ *           type: integer
+ *           enum: [7, 30, 90, 180, 365]
+ *           default: 30
+ *         description: Number of days to return
  *     responses:
  *       200:
  *         description: Array of pulse data with all fields (id, date, status, score, headlines, rationale, sp500, timestamps)
@@ -163,7 +171,7 @@ router.get("/metrics", async (req, res) => {
  */
 router.get("/last-7-days", async (req, res) => {
   try {
-    const allowedDays = [7, 30, 90];
+    const allowedDays = [7, 30, 90, 180, 365];
     const requestedDays = parseInt(req.query.days as string, 10);
     const days = allowedDays.includes(requestedDays) ? requestedDays : 30;
 

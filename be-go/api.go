@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -191,10 +192,12 @@ func (a *api) metrics(w http.ResponseWriter, r *http.Request) {
 
 var leadingInt = regexp.MustCompile(`^\s*\+?(\d+)`) // what parseInt accepts
 
+var allowedDays = []int{7, 30, 90, 180, 365}
+
 func (a *api) lastDays(w http.ResponseWriter, r *http.Request) {
 	days := 30
 	if m := leadingInt.FindStringSubmatch(r.URL.Query().Get("days")); m != nil {
-		if n, err := strconv.Atoi(m[1]); err == nil && (n == 7 || n == 90) {
+		if n, err := strconv.Atoi(m[1]); err == nil && slices.Contains(allowedDays, n) {
 			days = n
 		}
 	}
