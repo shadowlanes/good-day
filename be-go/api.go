@@ -77,7 +77,7 @@ func ignoreTrailingSlash(next http.Handler) http.Handler {
 	})
 }
 
-// cors reproduces the Node cors package with a fixed origin and credentials on.
+// cors allows one fixed origin, with credentials.
 func cors(origin string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -295,7 +295,7 @@ func readDate(w http.ResponseWriter, r *http.Request) (any, int) {
 }
 
 // parseJSDate covers the formats of JavaScript's new Date(string) that are
-// plausible here. Times without a zone are UTC, as in the Node container.
+// plausible here. Times without a zone are UTC.
 func parseJSDate(s string) (time.Time, error) {
 	for _, layout := range []string{
 		"2006-01-02", "2006-01", "2006",

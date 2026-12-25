@@ -143,7 +143,7 @@ func buildPrompt(articles []json.RawMessage) string {
 	return "Analyze these 20 headlines from today:\n" + strings.Join(lines, "\n")
 }
 
-// promptText keeps the wording of the Node prompt, where absent values print as
+// promptText keeps the original prompt wording, where absent values print as
 // "null" or "undefined".
 func promptText(article map[string]any, key string) string {
 	v, ok := article[key]
