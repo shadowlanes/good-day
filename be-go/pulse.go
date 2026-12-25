@@ -143,7 +143,7 @@ func buildPrompt(articles []json.RawMessage) string {
 	return "Analyze these 20 headlines from today:\n" + strings.Join(lines, "\n")
 }
 
-// promptText keeps the wording of the Node prompt, where absent values print as
+// promptText keeps the original prompt wording, where absent values print as
 // "null" or "undefined".
 func promptText(article map[string]any, key string) string {
 	v, ok := article[key]
@@ -257,7 +257,7 @@ func parseAnalysis(text string) (Analysis, error) {
 	if r.Status == nil || r.Rationale == nil {
 		return Analysis{}, errors.New("analysis is missing status or rationale")
 	}
-	score := 5.0 // the column default, which Prisma applied to a missing score
+	score := 5.0 // the column default, used when the score is missing
 	if r.Score != nil {
 		score = *r.Score
 	}

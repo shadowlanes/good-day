@@ -1,24 +1,19 @@
-# Pulse backend (Go)
+# Pulse backend
 
-A like-for-like port of `../be`: same endpoints, JSON, environment variables, port and database.
+Go API, daily pulse check and market backfill, on PostgreSQL.
 
 ```bash
-cp ../be/.env .env
-go run .
+go run .        # reads .env; the variables are listed in ../CLAUDE.md
 go test ./...   # set TEST_DATABASE_URL to a disposable database to include the end-to-end test
 ```
 
-## Deploying on Coolify
+## Notes
 
-Change the base directory from `/be` to `/be-go` and the watch path from `be/**` to `be-go/**`.
-Change them back to return to Node. Both versions work on the same database, so avoid schema
-changes while both exist.
-
-## Differences from Node
-
-- The startup market backfill runs in the background instead of delaying startup.
-- `schema.sql` creates the table if it is missing. Prisma's migration history is never touched.
-- URL paths are case-sensitive.
-- 4xx pages for unusable request bodies no longer include a stack trace.
+- `schema.sql` runs at startup and creates the table if it is missing. There is no migration tool, so
+  a schema change needs an idempotent statement there (such as `ADD COLUMN IF NOT EXISTS`).
+- `DATABASE_URL` may contain Prisma parameters such as `?schema=public`, left from the earlier Node
+  backend.
+- Market gaps in the last 90 days are filled in the background at startup and after the daily check.
 - `/api-docs` loads the Swagger UI assets from unpkg.com.
-- `npm run setup` (mock data) exists only in `../be`.
+
+On Coolify, the base directory is `/be-go` and the watch path is `be-go/**`.

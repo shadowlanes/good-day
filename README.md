@@ -1,22 +1,14 @@
-# App Skeleton Template
+# Pulse
 
-This is a full-stack monorepo skeleton extracted from the Fiery project. It includes:
-- **Backend**: Express, Prisma, Better-Auth (Google Provider).
-- **Frontend**: Vite, React, Tailwind CSS, Shadcn/UI.
-- **Infrastructure**: Docker Compose setup with PostgreSQL.
+Scores humanity's well-being each day from global news headlines, and charts it against the markets.
 
-## Getting Started
+- `be-go/`: Go API and daily job, with PostgreSQL
+- `fe/`: React frontend, built with Vite
 
-### Prerequisites
-- Docker and Docker Compose
-- Node.js (v20+)
-- Google Cloud Console credentials (for Auth)
+## Running locally
 
-### Setup
-1. Clone this template into your new project directory.
-2. Configure `.env` files in `be/` and `fe/` (see their respective READMEs).
-3. Run `docker-compose up` from the root.
+1. Create `be-go/.env` and `fe/.env`; the variables are listed in [CLAUDE.md](CLAUDE.md#environment-variables).
+2. Start the database and API: `docker compose up pulse-db backend`
+3. Start the frontend: `cd fe && npm install && npm run dev`, then open http://localhost:8100
 
-## Structure
-- `be/`: Express backend with authentication.
-- `fe/`: Vite/React frontend with dashboard and auth integration.
+To run the API without Docker, see [be-go/README.md](be-go/README.md).

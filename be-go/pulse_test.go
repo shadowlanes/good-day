@@ -73,7 +73,7 @@ func TestPoolConfigAcceptsPrismaURL(t *testing.T) {
 	}
 }
 
-func TestBuildPromptMatchesNode(t *testing.T) {
+func TestBuildPrompt(t *testing.T) {
 	got := buildPrompt([]json.RawMessage{[]byte(`{"title":"A & B <x>","description":null}`), []byte(`{"title":"C"}`)})
 	if want := "Analyze these 20 headlines from today:\n1. A & B <x>: null\n2. C: undefined"; got != want {
 		t.Errorf("got %q", got)

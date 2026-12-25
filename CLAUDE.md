@@ -18,31 +18,27 @@ A full-stack application that analyzes global news headlines daily using AI to g
 - Radix UI components
 - Fetches data from API endpoints
 
-**Backend (`/be`)**
-- Node.js + Express.js + TypeScript
-- Prisma ORM with PostgreSQL
-- Mastra AI framework with Google Gemini Flash
-- Node-cron for scheduled tasks
-- Swagger/OpenAPI documentation
-
-**Go backend (`/be-go`)**
-- Like-for-like port of `/be`, on trial to compare memory use; see `be-go/README.md`
-- Until one is deleted, make API changes in both and avoid schema changes
+**Backend (`/be-go`)**
+- Go standard library HTTP server
+- PostgreSQL through pgx, no ORM
+- Google Gemini Flash over its HTTP API
+- robfig/cron for scheduled tasks
+- Swagger/OpenAPI documentation (`openapi.json`, edited by hand)
 
 ### Database Schema
 
-```prisma
-model Pulse {
-  id        String   @id @default(cuid())
-  date      DateTime @unique
-  status    String   // "Good" or "Bad"
-  score     Float    @default(5.0)  // 0.0 - 10.0
-  headlines Json     // Array of 20 news headlines
-  rationale String   @db.Text
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-}
-```
+Defined in `be-go/schema.sql`, table `pulse`:
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | text | Primary key |
+| `date` | timestamp | Unique |
+| `status` | text | "Good" or "Bad" |
+| `score` | double | 0.0 - 10.0, default 5.0 |
+| `headlines` | jsonb | Array of 20 news headlines |
+| `rationale` | text | |
+| `sp500`, `gold`, `qqq`, `bitcoin` | double | Market closes, nullable |
+| `createdAt`, `updatedAt` | timestamp | |
 
 **Score Scale:**
 - 0-1.9: Chaos/Catastrophe
@@ -55,15 +51,15 @@ model Pulse {
 
 ### Daily Workflow (Automated)
 
-1. **Cron Job** runs at 23:50 UTC daily (`be/src/cron/pulse.cron.ts`)
-2. **News Extraction** (`PulseService.extractNews()`)
+1. **Cron Job** runs at 23:50 UTC daily (`be-go/main.go`)
+2. **News Extraction** (`extractNews`)
    - Today: NewsAPI top headlines (20 articles)
    - Historical: GNews API with date range query
-3. **AI Analysis** (`PulseService.analyzePulse()`)
+3. **AI Analysis** (`analyze`)
    - Google Gemini Flash analyzes headlines
    - Returns: status ("Good"/"Bad"), score (0-10), rationale
-4. **Database Save** (`PulseService.savePulse()`)
-   - Upserts to PostgreSQL via Prisma
+4. **Database Save** (`be-go/store.go`)
+   - Upserts to PostgreSQL
 5. **Frontend Display**
    - Fetches last 7 days via API
    - Shows calendar view with scores
@@ -91,22 +87,17 @@ model Pulse {
 
 ```
 pulse/
-├── be/                          # Backend
-│   ├── src/
-│   │   ├── index.ts            # Express server setup
-│   │   ├── routes/
-│   │   │   └── pulse.routes.ts # API endpoints
-│   │   ├── services/
-│   │   │   └── pulse.service.ts # Core business logic
-│   │   ├── cron/
-│   │   │   └── pulse.cron.ts   # Scheduled tasks
-│   │   └── lib/
-│   │       └── prisma.ts       # Prisma client
-│   ├── prisma/
-│   │   ├── schema.prisma       # Database schema
-│   │   └── migrations/         # Migration history
-│   ├── package.json
-│   └── .env                    # Environment variables
+├── be-go/                       # Backend
+│   ├── main.go                # Startup, cron job, shutdown
+│   ├── api.go                 # API endpoints
+│   ├── pulse.go               # News extraction, AI analysis, daily check
+│   ├── market.go              # Market prices and backfill
+│   ├── store.go               # Database access
+│   ├── schema.sql             # Database schema, applied at startup
+│   ├── openapi.json           # API docs
+│   ├── system_prompt.txt      # Gemini prompt
+│   ├── pulse_test.go
+│   └── .env                   # Environment variables
 │
 ├── fe/                         # Frontend
 │   ├── src/
@@ -127,7 +118,7 @@ pulse/
 
 ## Environment Variables
 
-**Backend (`/be/.env`):**
+**Backend (`/be-go/.env`):**
 ```bash
 DATABASE_URL="postgresql://user:password@host:port/db?schema=public"
 PORT=3001
@@ -135,6 +126,7 @@ FRONTEND_URL="http://localhost:8100"
 NEWS_API_KEY="your_newsapi_key"
 GEMINI_API_KEY="your_gemini_key"
 GNEWS_API_KEY="your_gnews_key"
+ALPHA_VANTAGE_API_KEY="your_alpha_vantage_key"
 ```
 
 **Frontend (`/fe/.env`):**
@@ -147,26 +139,13 @@ VITE_API_URL="http://localhost:3001"
 ### Backend Setup
 
 ```bash
-cd be
+cd be-go
 
-# Install dependencies
-npm install
+# Development (creates the table on first run)
+go run .
 
-# Setup database (first time)
-npx prisma migrate dev
-
-# Generate Prisma client
-npx prisma generate
-
-# Development
-npm run dev
-
-# Build for production
-npm run build
-npm start
-
-# Run migrations in production
-npm run migrate
+# Tests; set TEST_DATABASE_URL to a disposable database to include the end-to-end test
+go test ./...
 ```
 
 ### Frontend Setup
@@ -217,7 +196,7 @@ docker run -d \
 
 ### Backend Service Logic
 
-**PulseService.runDailyCheck(date):**
+**`runDailyCheck` (`be-go/pulse.go`):**
 1. Normalize date to midnight UTC
 2. Check if entry exists in database
 3. If exists: return existing data
@@ -234,18 +213,13 @@ docker run -d \
 ### CORS Configuration
 
 Backend has CORS enabled for `FRONTEND_URL` environment variable:
-```typescript
-app.use(cors({
-  origin: process.env.FRONTEND_URL,
-  credentials: true
-}));
-```
+See `cors` in `be-go/api.go`.
 
 ### Security Features
 
 - Localhost-only trigger endpoint with IP validation
 - Environment-based CORS configuration
-- Prisma prepared statements (SQL injection protection)
+- Parameterised queries (SQL injection protection)
 - No static file generation (removed for security/simplicity)
 
 ## Recent Changes (Migration from Static to API)
@@ -302,8 +276,6 @@ curl -X POST http://localhost:3001/api/pulse/trigger-check \
 ### Query Database Directly
 
 ```bash
-npx prisma studio  # GUI
-# or
 psql $DATABASE_URL
 ```
 
@@ -315,12 +287,10 @@ Backend logs include:
 - Database save confirmations
 - Cron job execution times
 
-### Add New Migration
+### Change the Schema
 
-```bash
-cd be
-npx prisma migrate dev --name add_new_field
-```
+There is no migration tool. Edit `be-go/schema.sql`, which runs at every startup, using statements that are
+safe to repeat (such as `ALTER TABLE "pulse" ADD COLUMN IF NOT EXISTS ...`).
 
 ## Troubleshooting
 
@@ -332,7 +302,7 @@ npx prisma migrate dev --name add_new_field
 
 ### Cron job not running
 - Check system time vs. UTC (cron uses UTC)
-- Verify cron is initialized in `src/index.ts`
+- Verify cron is initialized in `be-go/main.go`
 - Check logs for errors
 - Test manually via trigger endpoint
 
@@ -340,13 +310,12 @@ npx prisma migrate dev --name add_new_field
 - Verify `DATABASE_URL` format
 - Check PostgreSQL is running
 - Ensure database exists
-- Run `npx prisma generate` if Prisma client errors
 
 ### AI analysis failing
 - Verify `GEMINI_API_KEY` is valid
 - Check API quota/rate limits
 - Test with smaller headline set
-- Review Mastra framework logs
+- Check the backend logs
 
 ## Production Deployment Checklist
 
@@ -354,7 +323,6 @@ npx prisma migrate dev --name add_new_field
 - [ ] Set production `DATABASE_URL`
 - [ ] Set correct `FRONTEND_URL` for CORS
 - [ ] Add all API keys (NEWS_API_KEY, GEMINI_API_KEY, GNEWS_API_KEY)
-- [ ] Run `npm run migrate` to deploy schema
 - [ ] Set `PORT` environment variable
 - [ ] Verify cron job timezone (should be UTC)
 - [ ] Test trigger endpoint is blocked from non-localhost
@@ -368,7 +336,7 @@ npx prisma migrate dev --name add_new_field
 
 ### Database
 - [ ] PostgreSQL 12+ recommended
-- [ ] Run migrations with `npm run migrate`
+- [ ] Start the backend once to create the table
 - [ ] Import historical data from `pulse-insert.sql`
 - [ ] Set up automated backups
 - [ ] Monitor connection pool limits
@@ -395,8 +363,6 @@ Consider these when running manual checks or backfilling data.
 ## Support & Documentation
 
 - Swagger API docs: `http://localhost:3001/api-docs`
-- Prisma docs: https://www.prisma.io/docs
-- Mastra docs: https://docs.mastra.ai
 - Google Gemini: https://ai.google.dev/docs
 
 ---
