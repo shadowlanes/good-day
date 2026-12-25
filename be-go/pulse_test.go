@@ -254,4 +254,15 @@ func TestDailyCheck(t *testing.T) {
 	}
 	code, body = call("GET", "/api/pulse/last-7-days?days=7", "", local)
 	expect(code, body, 200, `"sp500":7,"gold":11,"qqq":11,"bitcoin":99`)
+
+	// History has the market prices but not the large fields.
+	code, body = call("GET", "/api/pulse/history?start=2026-01-04&end=2026-01-04", "", local)
+	expect(code, body, 200, `[{"date":"2026-01-04T00:00:00.000Z","status":"Bad","score":2.5,"sp500":7,"gold":null,"qqq":11,"bitcoin":99}]`)
+
+	// All 7 days before today are included, even though now is later than midnight.
+	if _, err := store.pool.Exec(ctx, `UPDATE "pulse" SET "date"=$1 WHERE "date"='2026-01-04'`, startOfDay(time.Now()).AddDate(0, 0, -7)); err != nil {
+		t.Fatal(err)
+	}
+	code, body = call("GET", "/api/pulse/last-7-days?days=7", "", local)
+	expect(code, body, 200, startOfDay(time.Now()).AddDate(0, 0, -7).Format("2006-01-02"))
 }

@@ -201,7 +201,7 @@ func (a *api) lastDays(w http.ResponseWriter, r *http.Request) {
 			days = n
 		}
 	}
-	pulses, err := a.store.pulsesSince(r.Context(), time.Now().UTC().AddDate(0, 0, -days))
+	pulses, err := a.store.pulsesSince(r.Context(), startOfDay(time.Now()).AddDate(0, 0, -days))
 	if err != nil {
 		fail(w, r, "Failed to fetch pulse history", err)
 		return
