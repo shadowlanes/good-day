@@ -68,7 +68,7 @@ Defined in `be-go/schema.sql`, table `pulse`:
 ### API Endpoints
 
 **Public Endpoints:**
-- `GET /api/pulse/last-7-days?days=N` - Complete data for the last 7, 30, 90, 180 or 365 days, default 30. The frontend only asks for 7
+- `GET /api/pulse/last-7-days` - Complete data for the last 7 days (used by frontend)
 - `GET /api/pulse/history?start=YYYY-MM-DD&end=YYYY-MM-DD` - Date, status, score and market prices for a range, without headlines or rationale (used by frontend)
 - `GET /api/pulse/details/:date` - Full details for specific date (used by frontend)
 - `GET /api/pulse/metrics` - Weekly/monthly statistics
