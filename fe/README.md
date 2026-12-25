@@ -1,4 +1,4 @@
-# Frontend Template
+# Pulse frontend
 
 Vite + React frontend with Tailwind CSS and Shadcn/UI.
 
@@ -18,7 +18,6 @@ Vite + React frontend with Tailwind CSS and Shadcn/UI.
    ```
 
 ## Key Features
-- **Better-Auth Integration**: Pre-configured `authClient` in `src/lib/auth-client.ts`.
 - **Styling**: Tailwind CSS with Shadcn variables in `src/index.css`.
 - **Components**: Ready for Shadcn/UI components.
 

@@ -1,4 +1,4 @@
--- Same shape as be/prisma/migrations. A no-op on a database Prisma already set up.
+-- Runs at every startup, so every statement must be safe to repeat.
 CREATE TABLE IF NOT EXISTS "pulse" (
     "id" TEXT NOT NULL,
     "date" TIMESTAMP(3) NOT NULL,

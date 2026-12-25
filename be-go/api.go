@@ -30,7 +30,7 @@ var openAPISpec string
 //go:embed swagger.html
 var swaggerPage []byte
 
-const maxBody = 100 << 10 // Express's default JSON limit
+const maxBody = 100 << 10
 
 type api struct {
 	store   *Store
@@ -66,7 +66,7 @@ func newHandler(store *Store, service *PulseService, frontendURL, port string) h
 	return root
 }
 
-// ignoreTrailingSlash serves /path/ like /path, as Express does.
+// ignoreTrailingSlash serves /path/ like /path.
 func ignoreTrailingSlash(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if trimmed := strings.TrimSuffix(r.URL.Path, "/"); trimmed != "" && trimmed != r.URL.Path {
@@ -265,7 +265,7 @@ func (a *api) triggerCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 // readDate returns the body's "date" value, or an HTTP status if the body is unusable.
-// Like express.json, it ignores bodies that are not sent as JSON.
+// It ignores bodies that are not sent as JSON.
 func readDate(w http.ResponseWriter, r *http.Request) (any, int) {
 	if mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mediaType != "application/json" {
 		return nil, 0
@@ -320,7 +320,7 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, message stri
 	}{message})
 }
 
-// writeJSON matches Express's res.json, including its weak ETag and 304 replies.
+// writeJSON sends v as JSON with a weak ETag, and replies 304 when the client already has it.
 func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -359,7 +359,7 @@ func isFresh(r *http.Request, etag string) bool {
 	return false
 }
 
-// htmlError matches the error page of Express, without its stack traces.
+// htmlError sends a plain HTML error page.
 func htmlError(w http.ResponseWriter, status int, message string) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'none'")

@@ -41,5 +41,4 @@ desktop.ini
 *.swo
 
 # Project specific
-/be/dist
 /fe/dist

@@ -257,7 +257,7 @@ func parseAnalysis(text string) (Analysis, error) {
 	if r.Status == nil || r.Rationale == nil {
 		return Analysis{}, errors.New("analysis is missing status or rationale")
 	}
-	score := 5.0 // the column default, which Prisma applied to a missing score
+	score := 5.0 // the column default, used when the score is missing
 	if r.Score != nil {
 		score = *r.Score
 	}

@@ -192,7 +192,7 @@ func (s *Store) savePulse(ctx context.Context, date time.Time, a Analysis, headl
 
 func nowMillis() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 
-// newID has the shape of Prisma's cuid(): "c", a base-36 timestamp, 16 base-36 characters.
+// newID matches the format of existing IDs (cuid): "c", a base-36 timestamp, 16 base-36 characters.
 func newID(now time.Time) string {
 	const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
 	b := make([]byte, 16)
