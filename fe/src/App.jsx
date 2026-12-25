@@ -3,6 +3,9 @@ import PulseCalendar from "./components/PulseCalendar";
 import PulseMetrics from "./components/PulseMetrics";
 import PulseDetail from "./components/PulseDetail";
 import MarketCorrelation from "./components/MarketCorrelation";
+import { fetchJson } from "./lib/api";
+import { lastDays } from "./lib/dates";
+import { useDayDetails } from "./lib/useDayDetails";
 
 const RANGE_OPTIONS = [
   { days: 7, label: "7D", period: "7 days" },
@@ -45,14 +48,7 @@ function App() {
     // Ignore a slow response for a range the user has already left
     let stale = false;
 
-    const apiUrl = import.meta.env.VITE_API_URL;
-    fetch(`${apiUrl}/api/pulse/last-7-days?days=${rangeDays}`)
-      .then((res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP error! status: ${res.status}`);
-        }
-        return res.json();
-      })
+    fetchJson(`/api/pulse/history?start=${lastDays(rangeDays).at(-1)}`)
       .then((data) => {
         if (stale) return;
         // Filter out today's data
@@ -73,6 +69,10 @@ function App() {
       stale = true;
     };
   }, [rangeDays]);
+
+  const latest = history[history.length - 1];
+  const selected = history.find((h) => h.date === selectedDate) ?? latest;
+  const { details, failed, retry } = useDayDetails(selected?.date);
 
   if (loading) {
     return (
@@ -133,8 +133,6 @@ function App() {
     );
   }
 
-  const latest = history[history.length - 1];
-  const selected = history.find((h) => h.date === selectedDate) ?? latest;
   const average = history.reduce((acc, p) => acc + p.score, 0) / history.length;
 
   return (
@@ -147,7 +145,7 @@ function App() {
           <div>
             <PulseCalendar history={history} selectedDate={selected.date} onSelect={setSelectedDate} days={rangeDays} />
           </div>
-          <PulseDetail key={selected.date} pulse={selected} />
+          <PulseDetail key={selected.date} pulse={selected} details={details} failed={failed} onRetry={retry} />
         </div>
       </main>
 

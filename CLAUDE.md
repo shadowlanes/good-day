@@ -61,16 +61,16 @@ Defined in `be-go/schema.sql`, table `pulse`:
 4. **Database Save** (`be-go/store.go`)
    - Upserts to PostgreSQL
 5. **Frontend Display**
-   - Fetches last 7 days via API
+   - Fetches scores for the chosen range, and headlines for the last 7 days
    - Shows calendar view with scores
    - Displays detailed analysis on selection
 
 ### API Endpoints
 
 **Public Endpoints:**
-- `GET /api/pulse/last-7-days?days=N` - Complete data for the last 7, 30, 90, 180 or 365 days, default 30 (used by frontend)
-- `GET /api/pulse/history?start=YYYY-MM-DD&end=YYYY-MM-DD` - Date-filtered history (basic fields only)
-- `GET /api/pulse/details/:date` - Full details for specific date
+- `GET /api/pulse/last-7-days?days=N` - Complete data for the last 7, 30, 90, 180 or 365 days, default 30. The frontend only asks for 7
+- `GET /api/pulse/history?start=YYYY-MM-DD&end=YYYY-MM-DD` - Date, status, score and market prices for a range, without headlines or rationale (used by frontend)
+- `GET /api/pulse/details/:date` - Full details for specific date (used by frontend)
 - `GET /api/pulse/metrics` - Weekly/monthly statistics
 - `GET /api/health` - Health check
 
@@ -107,6 +107,7 @@ pulse/
 │   │   │   ├── PulseMetrics.jsx   # Average score display
 │   │   │   ├── PulseDetail.jsx    # Selected day: score, rationale, headlines
 │   │   │   └── MarketCorrelation.jsx # Scores vs market prices
+│   │   ├── lib/               # API calls, day details hook, date and score helpers
 │   │   └── index.css          # Tailwind + custom styles
 │   ├── public/                # Static assets
 │   ├── package.json
@@ -180,8 +181,8 @@ docker run -d \
 
 ### Frontend Data Flow
 
-1. **App.jsx** fetches from `/api/pulse/last-7-days` on mount
-2. Stores data in `history` state
+1. **App.jsx** fetches the chosen range from `/api/pulse/history` into `history` state, on mount and when the range changes
+2. **useDayDetails** loads rationale and headlines: the last 7 days on mount, older days from `/api/pulse/details/:date` when opened. Keep these large fields out of the history response
 3. **PulseCalendar** lists every calendar day in the chosen range (7, 30, 90, 180 or 365 days), even without data
 4. User picks a day in the calendar or taps a chart bar → updates `selectedDate`
 5. **App.jsx** finds the matching day in `history`, falling back to the latest

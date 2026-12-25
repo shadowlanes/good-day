@@ -13,7 +13,7 @@
   "paths": {
     "/api/pulse/history": {
       "get": {
-        "summary": "Get pulse history for a date range",
+        "summary": "Get scores and market prices for a date range, without headlines or rationale",
         "parameters": [
           {
             "in": "query",
@@ -252,6 +252,22 @@
           },
           "score": {
             "type": "number"
+          },
+          "sp500": {
+            "type": "number",
+            "nullable": true
+          },
+          "gold": {
+            "type": "number",
+            "nullable": true
+          },
+          "qqq": {
+            "type": "number",
+            "nullable": true
+          },
+          "bitcoin": {
+            "type": "number",
+            "nullable": true
           }
         }
       }

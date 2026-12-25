@@ -48,10 +48,12 @@ type Pulse struct {
 	UpdatedAt jsTime `json:"updatedAt"`
 }
 
+// PulseSummary is a day without its headlines and rationale, which make up most of a row.
 type PulseSummary struct {
 	Date   jsTime  `json:"date"`
 	Status string  `json:"status"`
 	Score  float64 `json:"score"`
+	Market
 }
 
 type MarketRow struct {
@@ -145,14 +147,14 @@ func (s *Store) pulseByDate(ctx context.Context, date time.Time) (*Pulse, error)
 
 // summaries treats a nil bound as open.
 func (s *Store) summaries(ctx context.Context, start, end *time.Time) ([]PulseSummary, error) {
-	rows, err := s.pool.Query(ctx, `SELECT "date","status","score" FROM "pulse"
+	rows, err := s.pool.Query(ctx, `SELECT "date","status","score","sp500","gold","qqq","bitcoin" FROM "pulse"
 		WHERE ($1::timestamp IS NULL OR "date" >= $1) AND ($2::timestamp IS NULL OR "date" <= $2)
 		ORDER BY "date"`, start, end)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (p PulseSummary, err error) {
-		err = row.Scan(&p.Date.Time, &p.Status, &p.Score)
+		err = row.Scan(&p.Date.Time, &p.Status, &p.Score, &p.SP500, &p.Gold, &p.QQQ, &p.Bitcoin)
 		return
 	})
 }

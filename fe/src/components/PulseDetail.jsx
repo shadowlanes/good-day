@@ -40,32 +40,13 @@ function parseRationale(text, headlines) {
   return parts;
 }
 
-const PulseDetail = ({ pulse }) => {
+const DayAnalysis = ({ rationale, headlines }) => {
   const [showAll, setShowAll] = useState(false);
-  const { headlines } = pulse;
-  const good = pulse.status === "Good";
 
   return (
-    <article>
-      <div className="flex items-end justify-between gap-4">
-        <div>
-          <h2 className="text-[22px] leading-tight font-bold tracking-[-0.03em]">
-            {formatDate(pulse.date, { weekday: "long" })},{" "}
-            <span className="inline-block">{formatDate(pulse.date, { month: "long", day: "numeric" })}</span>
-          </h2>
-          <span
-            className={`mt-2.5 inline-block border-[1.5px] px-[7px] py-0.5 text-[13px] leading-tight font-bold ${
-              good ? "border-foreground" : "border-accent text-accent"
-            }`}
-          >
-            {good ? "Stable" : "Unstable"}
-          </span>
-        </div>
-        <div className="numeral text-8xl leading-[0.8] lg:text-[84px]">{pulse.score.toFixed(1)}</div>
-      </div>
-
+    <>
       <p className="my-7 text-lg leading-normal font-medium tracking-[-0.01em] lg:text-[21px]">
-        {parseRationale(pulse.rationale, headlines)}
+        {parseRationale(rationale, headlines)}
       </p>
 
       <ol className="grid gap-x-8 lg:grid-cols-2">
@@ -94,6 +75,53 @@ const PulseDetail = ({ pulse }) => {
         >
           Show all {headlines.length} headlines
         </button>
+      )}
+    </>
+  );
+};
+
+// The score and status come with the history; `details` holds the rationale and headlines once loaded
+const PulseDetail = ({ pulse, details, failed, onRetry }) => {
+  const good = pulse.status === "Good";
+
+  return (
+    <article>
+      <div className="flex items-end justify-between gap-4">
+        <div>
+          <h2 className="text-[22px] leading-tight font-bold tracking-[-0.03em]">
+            {formatDate(pulse.date, { weekday: "long" })},{" "}
+            <span className="inline-block">{formatDate(pulse.date, { month: "long", day: "numeric" })}</span>
+          </h2>
+          <span
+            className={`mt-2.5 inline-block border-[1.5px] px-[7px] py-0.5 text-[13px] leading-tight font-bold ${
+              good ? "border-foreground" : "border-accent text-accent"
+            }`}
+          >
+            {good ? "Stable" : "Unstable"}
+          </span>
+        </div>
+        <div className="numeral text-8xl leading-[0.8] lg:text-[84px]">{pulse.score.toFixed(1)}</div>
+      </div>
+
+      {details ? (
+        <DayAnalysis rationale={details.rationale} headlines={details.headlines} />
+      ) : (
+        <div role="status" className="my-7 min-h-[60vh] text-lg text-muted-foreground">
+          {failed ? (
+            <>
+              <p>Couldn't load this day's headlines.</p>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="mt-4 h-11 border border-foreground px-5 text-[15px] font-semibold text-foreground"
+              >
+                Try again
+              </button>
+            </>
+          ) : (
+            <p>Loading headlines</p>
+          )}
+        </div>
       )}
     </article>
   );
